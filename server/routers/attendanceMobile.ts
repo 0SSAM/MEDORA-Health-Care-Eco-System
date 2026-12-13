@@ -16,8 +16,8 @@ function assertSessionScope(ctx: { internalSession: { session: { organizationId:
 const SKEW_MS = Number(process.env.ATTENDANCE_ALLOWED_CLOCK_SKEW_MINUTES ?? 5) * 60_000;
 const REQUIRE_BIO = (process.env.ATTENDANCE_REQUIRE_BIOMETRIC ?? "true") === "true";
 
-async function profileForUser(pool: ReturnType<typeof getRawPool>, userId: number, orgId: number): Promise<{ id: number; organizationId: number; branchId: number } | null> {
-  const [rows] = await pool.query("SELECT id, organizationId, branchId FROM employee_profiles WHERE userId=? AND organizationId=? AND employmentStatus='active' LIMIT 1", [userId, orgId]);
+async function profileForUser(pool: ReturnType<typeof getRawPool>, userId: number, orgId: number, branchId: number): Promise<{ id: number; organizationId: number; branchId: number } | null> {
+  const [rows] = await pool.query("SELECT id, organizationId, branchId FROM employee_profiles WHERE userId=? AND organizationId=? AND branchId=? AND employmentStatus='active' LIMIT 1", [userId, orgId, branchId]);
   return (rows as Array<{ id: number; organizationId: number; branchId: number }>)[0] ?? null;
 }
 
@@ -51,7 +51,7 @@ const punchInput = scope.extend({
 async function handlePunch(ctx: { internalSession: { session: { organizationId: number; branchId: number; jurisdictionId: number } } | null; user: { id: number } }, input: z.infer<typeof punchInput>, type: "check_in" | "check_out") {
   assertSessionScope(ctx, input);
   const pool = getRawPool();
-  const profile = await profileForUser(pool, ctx.user.id, input.organizationId);
+  const profile = await profileForUser(pool, ctx.user.id, input.organizationId, input.branchId);
   if (!profile) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يوجد ملف موظف نشط مرتبط بهذا المستخدم." });
   const fence = await activeFence(pool, input.organizationId, input.branchId);
   const dateStr = new Date().toISOString().slice(0, 10);
@@ -76,8 +76,6 @@ async function handlePunch(ctx: { internalSession: { session: { organizationId: 
     return { accepted: false, code: "duplicate", reason: "duplicate", distanceMeters: evalRes.distanceMeters };
   }
 
-  await recordEvent(pool, { orgId: input.organizationId, branchId: input.branchId, employeeProfileId: profile.id, type, outcome: "accepted", reason: "ok", hash, lat: input.lat, lng: input.lng, deviceId: input.deviceId, biometricMethod: input.biometricMethod, mock: input.mockLocationAttested, emulator: input.emulatorAttested, skewSeconds: 0 });
-
   const isOut = type === "check_out";
   const risk = [input.mockLocationAttested ? "mock" : "", input.emulatorAttested ? "emulator" : ""].filter(Boolean).join(",") || null;
   const latCol = isOut ? "checkOutLat" : "checkInLat";
@@ -88,6 +86,8 @@ async function handlePunch(ctx: { internalSession: { session: { organizationId: 
     await recordEvent(pool, { orgId: input.organizationId, branchId: input.branchId, employeeProfileId: profile.id, type, outcome: "rejected", reason: "no_check_in", hash, lat: input.lat, lng: input.lng, deviceId: input.deviceId, biometricMethod: input.biometricMethod, mock: input.mockLocationAttested, emulator: input.emulatorAttested, skewSeconds: 0 });
     return { accepted: false, code: "no_check_in", reason: "checkout_without_checkin", distanceMeters: evalRes.distanceMeters };
   }
+  await recordEvent(pool, { orgId: input.organizationId, branchId: input.branchId, employeeProfileId: profile.id, type, outcome: "accepted", reason: "ok", hash, lat: input.lat, lng: input.lng, deviceId: input.deviceId, biometricMethod: input.biometricMethod, mock: input.mockLocationAttested, emulator: input.emulatorAttested, skewSeconds: 0 });
+
   let attendanceId: number;
   if (existing) {
     if (!isOut) {
