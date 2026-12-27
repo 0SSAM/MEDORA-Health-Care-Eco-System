@@ -47,7 +47,7 @@ export default function AttendanceMobile() {
   const run = async (type: "check_in" | "check_out") => {
     if (myLat === null || myLng === null) { setResult({ ok: false, text: "انتظر تحديد موقع GPS أولاً" }); return; }
     try {
-      const res = await m<{ accepted?: boolean; reason?: string }>(`attendanceMobile.${type}`, { ...scope, lat: myLat, lng: myLng, deviceId: "mw-demo-001", deviceModel: "Playwright headless", biometricMethod: bio ? "fingerprint" : "none", biometricVerifiedAt: bio ? Date.now() : 0, punchTs: Date.now(), mockLocationAttested: false, emulatorAttested: false });
+      const res = await m<{ accepted?: boolean; reason?: string }>(`attendanceMobile.${type}`, { ...scope, lat: myLat, lng: myLng, deviceId: (() => { let id = localStorage.getItem("medora-device-id"); if (!id) { id = `mw-${crypto.randomUUID()}`; localStorage.setItem("medora-device-id", id); } return id; })(), deviceModel: navigator.userAgent.slice(0, 120), biometricMethod: bio ? "fingerprint" : "none", biometricVerifiedAt: bio ? Date.now() : 0, punchTs: Date.now(), mockLocationAttested: false, emulatorAttested: false });
       setResult({ ok: Boolean(res.accepted), text: res.accepted ? "✅ تم تسجيل البصمة والختم بنجاح داخل النطاق" : `⛔ رُفض: ${res.reason ?? ""}` });
       const d = await q<{ record: Rec | null }>("attendanceMobile.today", scope);
       setRec(d.record);
