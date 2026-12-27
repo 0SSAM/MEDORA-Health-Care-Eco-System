@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
+import { MedoraLogo } from "@/components/MedoraLogo";
 import { armCaptureProtection } from "@/lib/captureProtection";
 
 
@@ -34,11 +35,14 @@ export default function ComplianceCenterPage() {
   return (
     <div dir="rtl" className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6">
       <header className="flex items-center justify-between">
-        <div>
+        <div className="flex items-center gap-3">
+          <MedoraLogo className="h-11 w-11" title="" />
+          <div>
           <h1 className="text-2xl font-bold">مركز الجاهزية والامتثال</h1>
           <p className="text-slate-400 text-sm">
             النمط: <b>{modeLabel(readiness.data?.mode)}</b> · الفروع النشطة: <b>{readiness.data?.branchCount ?? 1}</b>
           </p>
+          </div>
         </div>
         <span className="px-3 py-1 rounded-full bg-emerald-600/20 text-emerald-300 text-sm">GAHAR {gahar.data?.score ?? "…"}%</span>
       </header>

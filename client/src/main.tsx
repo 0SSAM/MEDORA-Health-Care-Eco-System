@@ -49,6 +49,8 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;
   if (typeof window === "undefined") return;
   if (error.message !== UNAUTHED_ERR_MSG) return;
+  // Public surfaces must never be yanked into a login redirect.
+  if (window.location.pathname === "/" || window.location.pathname === "/login") return;
   startLogin();
 };
 

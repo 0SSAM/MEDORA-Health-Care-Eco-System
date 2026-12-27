@@ -2,27 +2,38 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const source = readFileSync(join(process.cwd(), "server/channels/webhooks.ts"), "utf8");
+const twilio = readFileSync(join(process.cwd(), "server/channels/webhooks.ts"), "utf8");
+const whatsappService = readFileSync(join(process.cwd(), "server/whatsapp/service.ts"), "utf8");
+const whatsappRouter = readFileSync(join(process.cwd(), "server/routers/whatsapp.ts"), "utf8");
 
 describe("provider webhook tenant boundary contract", () => {
-  it("scopes provider-controlled message status updates to the configured organization", () => {
-    expect(source).toContain("UPDATE channel_messages SET status=? WHERE organizationId=? AND platformMessageId=?");
-    expect(source).toContain("[status.status, DEFAULT_ORG, status.id]");
+  it("scopes WhatsApp delivery-status updates to the configured organization", () => {
+    expect(whatsappService).toContain("WHERE organizationId=${input.organizationId} AND platformMessageId=${input.platformMessageId}");
   });
 
-  it("scopes customer lookup to the receiving organization", () => {
-    expect(source).toContain("FROM customer_profiles WHERE organizationId=? AND phone=? LIMIT 1");
-    expect(source).toContain("[DEFAULT_ORG, m.from]");
+  it("scopes inbound customer lookup to the receiving organization", () => {
+    expect(whatsappService).toContain("FROM customer_profiles WHERE organizationId=${input.organizationId}");
   });
 
-  it("scopes message-to-ticket linkage and Twilio ticket selection", () => {
-    expect(source).toContain("UPDATE channel_messages SET ticketId=? WHERE organizationId=? AND id=?");
-    expect(source).toContain("FROM call_tickets WHERE organizationId=? AND subject LIKE ? ORDER BY id DESC LIMIT 1");
-    expect(source).toContain("UPDATE call_tickets SET status=? WHERE organizationId=? AND id=?");
+  it("scopes Twilio ticket selection and updates to the organization", () => {
+    expect(twilio).toContain("FROM call_tickets WHERE organizationId=? AND subject LIKE ? ORDER BY id DESC LIMIT 1");
+    expect(twilio).toContain("UPDATE call_tickets SET status=? WHERE organizationId=? AND id=?");
   });
 
   it("does not leave provider identifiers as the only write boundary", () => {
-    expect(source).not.toContain("UPDATE channel_messages SET status=? WHERE platformMessageId=?");
-    expect(source).not.toContain("UPDATE call_tickets SET status=? WHERE id=?");
+    expect(twilio).not.toContain("UPDATE call_tickets SET status=? WHERE id=?");
+    expect(whatsappService).not.toContain("WHERE platformMessageId=${input.platformMessageId}\n      AND status");
+  });
+
+  it("verifies membership and managing role on WhatsApp procedures", () => {
+    expect(whatsappRouter).toContain("organizationMemberships");
+    expect(whatsappRouter).toContain("MANAGER_ROLES");
+    expect(whatsappRouter).toContain("assertScope");
+  });
+
+  it("never stores WhatsApp phone numbers or bodies in plaintext columns", () => {
+    expect(whatsappService).toContain("phoneEncrypted");
+    expect(whatsappService).toContain("paramsEncrypted");
+    expect(whatsappService).not.toContain("channel_messages");
   });
 });

@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 type Layer = { id: number; layerCode: string; layerNameAr: string; layerNameEn: string; description?: string; sortOrder: number };
 type Checkpoint = { id: number; code: string; layerCode: string; titleAr: string; titleEn: string; category?: string; weight: number; passingCriteria?: string };
@@ -99,7 +100,7 @@ export default function GpMax() {
   return (
     <main dir="rtl" style={{ minHeight: "100vh", background: "#f1f5f9", fontFamily: "system-ui, sans-serif", color: "#0f172a" }}>
       <header style={{ background: "linear-gradient(135deg,#0d1b2a,#1b4965)", color: "#fff", padding: "14px 20px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>📈 تدقيق النمو GP MAX</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}><MedoraLogo className="h-10 w-10" title="" /><h1 style={{ margin: 0, fontSize: 20 }}>تدقيق النمو GP MAX</h1></div>
         <div style={{ display: "flex", gap: 8 }}>
           {["layers", "audit", "results", "plan"].map((t) => (
             <button key={t} onClick={() => setTab(t as any)} style={{ background: tab === t ? "#24a0ed" : "rgba(255,255,255,.12)", color: "#fff", border: 0, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontWeight: 600 }}>

@@ -428,6 +428,20 @@
       "when": 1789059139717,
       "tag": "0060_condemned_nitro",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "5",
+      "when": 1798405838595,
+      "tag": "0061_quality_management",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "5",
+      "when": 1798405839595,
+      "tag": "0062_whatsapp_communication",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 type Stats = { total: number; version: string | null; releaseDate: string | null; isStarter: boolean; available: boolean };
 type Row = { code: string; titleEn: string; titleAr: string | null; chapter: string | null; version: string | null; isStarter: number };
@@ -57,7 +58,7 @@ export default function Icd11() {
   return (
     <main dir="rtl" style={{ minHeight: "100vh", background: "#f1f5f9", fontFamily: "system-ui, sans-serif", color: "#0f172a" }}>
       <header style={{ background: "linear-gradient(135deg,#064e3b,#0f766e)", color: "#fff", padding: "14px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>🏥 ICD-11 — التصنيف الدولي للأمراض</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}><MedoraLogo className="h-10 w-10" title="" /><h1 style={{ margin: 0, fontSize: 20 }}>ICD-11 — التصنيف الدولي للأمراض</h1></div>
         <div style={{ fontSize: 13, opacity: 0.92 }}>
           {stats.available
             ? <> {stats.total.toLocaleString()} رمزًا · {stats.version}{stats.isStarter ? " · (مجموعة ابتدائية)" : " · خطية كاملة"}</>

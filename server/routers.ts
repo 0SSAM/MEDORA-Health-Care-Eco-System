@@ -39,6 +39,7 @@ import { gpMaxRouter } from "./routers/gp-max";
 import { dispensingRouter } from "./routers/dispensing";
 import { icd11Router } from "./routers/icd11";
 import { syncRouter } from "./routers/sync";
+import { whatsappRouter } from "./routers/whatsapp";
 import { createPasswordResetToken, getInternalCredentialByUsername, getInternalScopeForUser, createInternalSession, recordAuthenticationEvent, resetInternalPasswordWithToken, revokeInternalSession, getUserById } from "./db";
 import { assertPasswordPolicy, createInternalSessionToken, INTERNAL_LOCKOUT_MS, INTERNAL_MAX_FAILED_ATTEMPTS, INTERNAL_SESSION_COOKIE, INTERNAL_SESSION_TTL_MS, isLocked, nextLoginFailureState, normalizeInternalUsername, verifyInternalPassword } from "./domain/internal-auth";
 import { hashInternalPassword, hashAuditRecord } from "./domain/internal-auth";
@@ -302,6 +303,7 @@ export const appRouter = router({
   dispensing: dispensingRouter,
   icd11: icd11Router,
   sync: syncRouter,
+  whatsapp: whatsappRouter,
   regional: regionalRouter,
   organizations: organizationsRouter,
   notifications: notificationsRouter,

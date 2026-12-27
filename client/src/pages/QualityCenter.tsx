@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 
 const statusLabel: Record<string, string> = {
@@ -40,7 +41,7 @@ export default function QualityCenterPage() {
         <header className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 p-6 shadow-2xl">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="text-xs uppercase tracking-[0.22em] text-cyan-400">MEDORA / QMS</div>
+              <div className="mb-3 flex items-center gap-3"><MedoraLogo className="h-11 w-11" title="" /><div className="text-xs uppercase tracking-[0.22em] text-cyan-400">MEDORA / QMS</div></div>
               <h1 className="mt-2 text-3xl font-semibold tracking-tight">مركز إدارة الجودة</h1>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">فحص → نتيجة → قرار مستقل → حجز جودة → إطلاق مضبوط. كل خطوة مرتبطة بالنطاق التشغيلي ومخزون الفرع.</p>
             </div>

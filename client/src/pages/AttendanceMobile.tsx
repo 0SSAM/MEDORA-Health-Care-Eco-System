@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
+import { MedoraLogo } from "@/components/MedoraLogo";
 const S = { wrap: { maxWidth: 420, margin: "0 auto", padding: 16, background: "#f8fafc", minHeight: "100vh", fontFamily: "'Segoe UI', Tahoma, sans-serif" } as const, card: { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 16, marginBottom: 12 } as const, btn: { width: "100%", border: 0, borderRadius: 10, padding: "14px 0", fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 8 } as const };
 function enc(v: unknown) { return encodeURIComponent(JSON.stringify(v)); }
 async function q<T = unknown>(path: string, input: unknown): Promise<T> {
@@ -54,7 +55,7 @@ export default function AttendanceMobile() {
   };
   return (
     <div style={S.wrap}>
-      <div style={{ textAlign: "center", padding: "10px 0 14px" }}>
+      <div style={{ textAlign: "center", padding: "10px 0 14px" }}><MedoraLogo className="mx-auto mb-2 h-12 w-12" title="" />
         <h2 style={{ margin: 0, color: "#0d1b2a" }}>حضور وانصراف الموظف</h2>
         <div style={{ color: "#64748b", fontSize: 13 }}>GPS + مصادقة بيومترية · قرارات الخادم فقط</div>
       </div>

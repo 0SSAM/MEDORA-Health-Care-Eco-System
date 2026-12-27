@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 type Order = { id: number; customerName: string; customerPhone: string; addressText: string; feeEgp: number; status: string; driverName?: string; zoneName?: string; createdAt?: string };
 type Driver = { id: number; nameAr: string; phone: string; vehicleType: string; status: string; active: boolean };
@@ -81,7 +82,7 @@ export default function Delivery() {
   return (
     <div dir="rtl" style={{ maxWidth: 1100, margin: "0 auto", padding: "28px 20px", fontFamily: "system-ui, sans-serif", color: "#0f172a" }}>
       <div style={{ background: "linear-gradient(135deg,#0f766e,#0e7490)", borderRadius: 16, padding: "22px 26px", color: "#fff", marginBottom: 20 }}>
-        <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800 }}>🚚 خدمة التوصيل — MEDORA</h1>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}><MedoraLogo className="h-12 w-12" title="" /><h1 style={{ margin: 0, fontSize: 26, fontWeight: 800 }}>خدمة التوصيل — MEDORA</h1></div>
         <div style={{ display: "flex", gap: 22, marginTop: 14, flexWrap: "wrap" }}>
           {[["جديد", count("created")], ["في الطريق", count("in_transit") + count("picked_up") + count("assigned")], ["تم التسليم", count("delivered")], ["ملغي/فاشل", count("cancelled") + count("failed")]].map(([k, v]) => (
             <div key={k} style={{ background: "rgba(255,255,255,.16)", borderRadius: 10, padding: "8px 16px", minWidth: 110 }}>

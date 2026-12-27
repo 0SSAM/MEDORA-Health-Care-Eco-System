@@ -22,9 +22,9 @@ type TemplateValues = { nameAr: string; nameEn: string; addressAr: string; addre
 type PaperSize = "a4" | "a5" | "receipt80";
 
 const PAPER_FORMATS: Record<PaperSize, string | number[]> = { a4: "a4", a5: "a5", receipt80: [80, 200] };
-const ARABIC_FONT_URL = "/manus-storage/NotoSansArabic-Regular_86cf5a4e.ttf";
+const ARABIC_FONT_URL = "/fonts/NotoSansArabic-Regular.ttf";
 const emptyTemplate: TemplateValues = {
-  nameAr: "قالب الفاتورة الضريبية", nameEn: "Tax Invoice Template", addressAr: "", addressEn: "", taxRegistrationNumber: "", phone: "", email: "", logoUrl: "", accentColor: "#0f766e", footerAr: "فاتورة ضريبية محلية - الإرسال الرسمي غير مفعّل", footerEn: "Local tax invoice - official submission is not enabled",
+  nameAr: "قالب الفاتورة الضريبية", nameEn: "Tax Invoice Template", addressAr: "", addressEn: "", taxRegistrationNumber: "", phone: "", email: "", logoUrl: "/icons/medora-192.png", accentColor: "#0f766e", footerAr: "فاتورة ضريبية محلية - الإرسال الرسمي غير مفعّل", footerEn: "Local tax invoice - official submission is not enabled",
 };
 let arabicFontDataPromise: Promise<string | null> | null = null;
 

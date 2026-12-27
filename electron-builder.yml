@@ -25,6 +25,7 @@ extraResources:
 extraMetadata:
   main: electron/main.cjs
 win:
+  icon: build/icon.ico
   target:
     - portable
     - nsis
@@ -40,6 +41,7 @@ portable:
   artifactName: MEDORA-Windows10-Portable-${version}.${ext}
   requestExecutionLevel: user
 linux:
+  icon: build/icon.png
   target:
     - AppImage
   category: Office

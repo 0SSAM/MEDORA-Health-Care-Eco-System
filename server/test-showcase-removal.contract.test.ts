@@ -15,3 +15,21 @@ describe("demo and showcase surfaces are removed from the shipped build", () => 
     expect(appSource).toContain("isPublicSurface");
   });
 });
+
+describe("demo/test account is completely removed", () => {
+  it("no default admin/admin password is provisioned on fresh installs", () => {
+    const embedded = projectFile("server/_core/embedded-database.ts");
+    expect(embedded).not.toContain('MEDORA_ADMIN_PASSWORD || "admin"');
+    expect(embedded).toContain("initial-admin-password.txt");
+    expect(embedded).toContain("deactivateDemoCredentials");
+  });
+  it("README documents no demo credentials", () => {
+    const readme = projectFile("README.md");
+    expect(readme).not.toContain("password: `admin`");
+  });
+  it("login page has no demo hint or button", () => {
+    const login = projectFile("client/src/pages/Login.tsx");
+    expect(login.toLowerCase()).not.toContain("demo");
+    expect(login).not.toContain("admin/admin");
+  });
+});

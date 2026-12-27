@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 
 const surface = "rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-[0_18px_48px_rgba(15,23,42,0.06)] backdrop-blur";
@@ -33,7 +34,7 @@ export default function FinanceHubPage() {
       <div className="mx-auto max-w-7xl space-y-6">
         <header className="flex flex-col gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">MEDORA / FINANCE</div>
+            <div className="mb-3 flex items-center gap-3"><MedoraLogo className="h-11 w-11" title="" /><div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">MEDORA / FINANCE</div></div>
             <h1 className="text-3xl font-semibold tracking-tight text-slate-950">المركز المالي</h1>
             <p className="mt-1 text-sm text-slate-500">قيود مزدوجة، حركة نقدية وميزان مراجعة ضمن النطاق المؤسسي المحدد.</p>
           </div>

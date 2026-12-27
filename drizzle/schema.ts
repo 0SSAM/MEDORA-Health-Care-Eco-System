@@ -1739,3 +1739,53 @@ export const deliveryDrivers = mysqlTable("delivery_drivers", {
   status: varchar("status", { length: 40 }).notNull().default("available"),
   active: int("active").notNull().default(1),
 }, table => ({ orgPhoneIdx: uniqueIndex("delivery_drivers_org_phone_idx").on(table.organizationId, table.phone) }));
+
+/** WhatsApp patient communication (migration 0062). Phone/params encrypted. */
+export const whatsappOptIns = mysqlTable("whatsapp_opt_ins", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId"),
+  patientId: int("patientId"),
+  customerId: int("customerId"),
+  phoneHash: varchar("phoneHash", { length: 128 }).notNull(),
+  phoneEncrypted: text("phoneEncrypted"),
+  phoneMasked: varchar("phoneMasked", { length: 32 }).notNull(),
+  status: mysqlEnum("status", ["opted_in", "opted_out", "pending"]).default("pending").notNull(),
+  source: varchar("source", { length: 64 }).default("staff").notNull(),
+  consentTextVersion: varchar("consentTextVersion", { length: 32 }).default("wa-consent-v1").notNull(),
+  capturedByUserId: int("capturedByUserId"),
+  capturedAt: timestamp("capturedAt"),
+  optedOutAt: timestamp("optedOutAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  orgPhoneIdx: uniqueIndex("uq_wa_optin_org_phone").on(table.organizationId, table.phoneHash),
+  patientIdx: index("idx_wa_optin_patient").on(table.organizationId, table.patientId, table.status),
+}));
+
+export const whatsappMessages = mysqlTable("whatsapp_messages", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId"),
+  optInId: int("optInId"),
+  direction: mysqlEnum("direction", ["outbound", "inbound"]).default("outbound").notNull(),
+  templateKey: varchar("templateKey", { length: 64 }),
+  paramsEncrypted: text("paramsEncrypted"),
+  phoneHash: varchar("phoneHash", { length: 128 }).notNull(),
+  phoneMasked: varchar("phoneMasked", { length: 32 }).notNull(),
+  platformMessageId: varchar("platformMessageId", { length: 160 }),
+  status: mysqlEnum("status", ["queued", "sending", "sent", "delivered", "read", "failed", "received", "blocked"]).default("queued").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 191 }).notNull(),
+  appointmentId: int("appointmentId"),
+  reminderKind: varchar("reminderKind", { length: 32 }),
+  attempts: int("attempts").default(0).notNull(),
+  nextAttemptAt: timestamp("nextAttemptAt"),
+  lastError: varchar("lastError", { length: 255 }),
+  createdByUserId: int("createdByUserId"),
+  sentAt: timestamp("sentAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("uq_wa_msg_idempotency").on(table.organizationId, table.idempotencyKey),
+  queueIdx: index("idx_wa_msg_queue").on(table.status, table.nextAttemptAt),
+}));

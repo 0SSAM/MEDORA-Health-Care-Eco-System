@@ -4,7 +4,8 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Loader2, LockKeyhole } from "lucide-react";
+import { MedoraLogo } from "@/components/MedoraLogo";
 import { useMemo, useState, type ReactNode } from "react";
 
 function getSurface() {
@@ -40,7 +41,7 @@ export function NdaAccessGate({ children }: { children: ReactNode }) {
   return <main dir={direction} className="flex min-h-screen w-full min-w-0 max-w-full items-center justify-center overflow-x-hidden bg-[radial-gradient(circle_at_top,_#164e63,_#020617_55%)] p-3 sm:p-8">
     <Card className="w-full min-w-0 max-w-3xl overflow-hidden border-cyan-300/30 bg-slate-950/95 text-slate-100 shadow-2xl shadow-cyan-950/40">
       <CardHeader className="min-w-0 space-y-3 border-b border-slate-800 p-5 sm:p-6">
-        <div className="flex items-center gap-3 text-cyan-300"><ShieldCheck className="h-7 w-7" /><span className="font-semibold tracking-[0.2em]">MEDORA</span></div>
+        <div className="flex items-center gap-3 text-cyan-300"><MedoraLogo className="h-10 w-10" title="" /><span className="font-semibold tracking-[0.2em]">MEDORA</span></div>
         <CardTitle className="break-words text-xl text-white">{isEnglish ? "Non-Disclosure Agreement Required" : "اتفاقية عدم الإفصاح مطلوبة"}</CardTitle>
         <p className="break-words text-sm leading-6 text-slate-300">{isEnglish ? "No workspace data or actions are available until you explicitly accept the current agreement." : "لا تتاح بيانات أو إجراءات مساحة العمل قبل الموافقة الصريحة على الاتفاقية الحالية."}</p>
       </CardHeader>

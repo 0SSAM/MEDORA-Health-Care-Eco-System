@@ -1,11 +1,13 @@
 /**
- * webhooks.ts — Express webhook endpoints for WhatsApp Cloud API + Twilio Programmable Voice.
+ * webhooks.ts — Express webhook endpoints for Twilio Programmable Voice.
+ * WhatsApp events are handled by the secure module in server/whatsapp/webhook.ts
+ * (mounted at /api/whatsapp and /api/channels/whatsapp); the legacy plaintext
+ * channel_messages path was removed.
  * Provider callbacks are authenticated before any database mutation.
  */
 import express, { Router, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { getRawPool } from "./db";
-import { parseWebhookPayload, verifyWebhook, verifyWebhookSignature } from "./whatsapp";
 import { parseStatusCallback, verifyTwilioSignature } from "./twilio";
 
 const DEFAULT_ORG = Number(process.env.MEDORA_DEFAULT_ORG_ID ?? 1);
@@ -18,8 +20,6 @@ const webhookRateLimit = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
 });
-
-type RawBodyRequest = Request & { rawBody?: Buffer };
 
 function twilioRequestUrl(req: Request): string {
   const protocol = String(req.get("x-forwarded-proto") ?? req.protocol).split(",")[0].trim();
@@ -38,77 +38,6 @@ function verifyTwilioRequest(req: Request, params: Record<string, string>): bool
 export function webhookRouter(): Router {
   const r = Router();
   r.use(webhookRateLimit);
-
-  r.get("/whatsapp/webhook", (req: Request, res: Response) => {
-    const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ?? "";
-    const challenge = verifyWebhook(req.query as Record<string, unknown>, expected);
-    if (challenge === null) {
-      res.status(403).send("Verification failed");
-      return;
-    }
-    if (!/^[A-Za-z0-9._~:/?[\]@!$'()*+,;=% -]{1,256}$/.test(challenge)) {
-      res.status(400).send("Invalid verification challenge");
-      return;
-    }
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
-    res.status(200).end(challenge);
-  });
-
-  r.post(
-    "/whatsapp/webhook",
-    express.json({
-      verify: (req, _res, buf) => {
-        (req as RawBodyRequest).rawBody = Buffer.from(buf);
-      },
-    }),
-    async (req: Request, res: Response) => {
-      try {
-        const appSecret = process.env.WHATSAPP_APP_SECRET ?? "";
-        const rawBody = (req as RawBodyRequest).rawBody;
-        if (!appSecret || !rawBody || !verifyWebhookSignature(appSecret, rawBody, req.get("X-Hub-Signature-256"))) {
-          res.status(403).send("Webhook signature verification failed");
-          return;
-        }
-        const { messages, statuses } = parseWebhookPayload(req.body);
-        const pool = getRawPool();
-        for (const status of statuses) {
-          // Provider-controlled message IDs are never a tenant boundary by themselves.
-          await pool.query(
-            "UPDATE channel_messages SET status=? WHERE organizationId=? AND platformMessageId=?",
-            [status.status, DEFAULT_ORG, status.id],
-          );
-        }
-        for (const m of messages) {
-          const to = m.displayPhoneNumber || m.phoneNumberId;
-          const [rows] = await pool.query(
-            "INSERT INTO channel_messages (organizationId, channel, direction, platformMessageId, fromNumber, toNumber, body, status) VALUES (?,?,?,?,?,?,?,?)",
-            [DEFAULT_ORG, "whatsapp", "inbound", m.id, m.from, to, m.body, "received"],
-          );
-          const messageId = Number((rows as { insertId: number }).insertId);
-          const [cust] = await pool.query(
-            "SELECT id, organizationId, branchId, jurisdictionId FROM customer_profiles WHERE organizationId=? AND phone=? LIMIT 1",
-            [DEFAULT_ORG, m.from],
-          );
-          const customer = (cust as Array<{ id: number; organizationId: number; branchId: number | null; jurisdictionId: number | null }>)[0];
-          const subject = m.body.length > 160 ? `${m.body.slice(0, 157)}...` : m.body || "WhatsApp message";
-          const disposition = "inbound_whatsapp";
-          const createdByUserId = Number(process.env.MEDORA_SYSTEM_USER_ID ?? 1);
-          const [ticket] = await pool.query(
-            "INSERT INTO call_tickets (organizationId, branchId, customerId, channel, direction, subject, priority, status, disposition, createdByUserId) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            [customer?.organizationId ?? DEFAULT_ORG, customer?.branchId ?? null, customer?.id ?? null, "whatsapp", "inbound", subject, "normal", "open", disposition, createdByUserId],
-          );
-          const ticketId = Number((ticket as { insertId: number }).insertId);
-          await pool.query("UPDATE channel_messages SET ticketId=? WHERE organizationId=? AND id=?", [ticketId, DEFAULT_ORG, messageId]);
-        }
-        res.sendStatus(200);
-      } catch (err) {
-        console.error("[whatsapp-webhook]", err);
-        res.sendStatus(500);
-      }
-    },
-  );
 
   r.post("/twilio/voice", express.urlencoded({ extended: true }), (req: Request, res: Response) => {
     const params = Object.fromEntries(Object.entries(req.body as Record<string, unknown>).map(([key, value]) => [key, Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "")]));

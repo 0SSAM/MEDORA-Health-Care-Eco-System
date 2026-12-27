@@ -22,6 +22,8 @@ import { registerPublicReadinessRoute } from "./readiness";
 import { startBetterStackHeartbeat } from "./betterstack";
 import { scheduledCallbackRateLimitOptions } from "./scheduled-rate-limit";
 import { webhookRouter } from "../channels/webhooks";
+import { whatsappWebhookRouter } from "../whatsapp/webhook";
+import { startWhatsAppScheduler } from "../whatsapp/service";
 
 const serverStartedAt = Date.now();
 
@@ -69,6 +71,9 @@ async function startServer() {
 
   const app = express();
   app.use("/api/channels", webhookRouter());
+  // Secure WhatsApp webhook (canonical + legacy alias). Env-gated, fail-closed.
+  app.use("/api/whatsapp", whatsappWebhookRouter());
+  app.use("/api/channels/whatsapp", whatsappWebhookRouter());
   const server = createServer(app);
   const scheduledCallbackRateLimit = rateLimit(scheduledCallbackRateLimitOptions);
   const apiRateLimit = rateLimit({
@@ -139,6 +144,7 @@ async function startServer() {
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
     startBetterStackHeartbeat();
+    startWhatsAppScheduler();
   });
 }
 

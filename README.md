@@ -1,3 +1,5 @@
+<p align="center"><img src="client/public/logo/medora-logo.svg" alt="MEDORA logo" width="128" height="128" /></p>
+
 # MEDORA Health Care Eco System
 
 MEDORA is a bilingual healthcare operations platform for pharmacy, clinic, finance, delivery, quality, compliance, identity, and AI-assisted workflows. The repository has been reorganized into a cleaner single-application layout, the public experience has been redesigned, `/demo` has been removed from the shipped surface, and `/api/health` returns real JSON for runtime monitoring.
@@ -80,12 +82,15 @@ Legacy manual setup (still supported): copy `.env.example` to `.env`, set
   pnpm e2e
   ```
 
-## Default desktop bootstrap account
-For local packaged desktop bootstraps, the seeded administrative account is:
-- username: `admin`
-- password: `admin`
-
-Rotate credentials before using the system beyond controlled evaluation.
+## Initial administrative account (no demo account)
+There is **no demo/test account** and no default password. On first boot the
+administrative username is `admin` (override with `MEDORA_ADMIN_USERNAME`)
+and the password comes from `MEDORA_ADMIN_PASSWORD`; when unset, a strong
+random password is generated and stored privately in the data directory as
+`initial-admin-password.txt` (mode 0600, never logged or committed). Change
+it after first login. Any legacy demo credential (demo/test username or the
+old admin/admin default) is deactivated automatically at boot when another
+active login exists.
 
 ## Key directories
 - `client/src/` – application UI

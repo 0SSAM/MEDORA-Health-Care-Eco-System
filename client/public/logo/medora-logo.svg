@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-labelledby="title desc">
+  <title id="title">MEDORA Health Care Eco System | منظومة الرعاية الصحية المتكاملة</title>
+  <desc id="desc">Canonical MEDORA logo mark: a care-location pin holding the letter M on a deep-navy rounded square.</desc>
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="176" y2="184" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D1B2A"/>
+      <stop offset="1" stop-color="#114B5F"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1="52" y1="36" x2="140" y2="156" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7FE7DC"/>
+      <stop offset="1" stop-color="#19C5D1"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="44" fill="url(#bg)"/>
+  <path d="M96 32c-28 0-49 22-49 49 0 33 28 53 49 79 21-26 49-46 49-79 0-27-21-49-49-49Z" fill="none" stroke="url(#aqua)" stroke-width="10"/>
+  <path d="M71 112V69l25 27 25-27v43" fill="none" stroke="#F4FFFC" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

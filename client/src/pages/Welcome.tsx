@@ -2,14 +2,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useLocalization } from "@/contexts/LocalizationContext";
-import { MEDORA_LOGO_MARK } from "@/lib/brand";
+import { MedoraLogo } from "@/components/MedoraLogo";
 import { publicExperienceIcons, publicExperienceSchema } from "@/lib/publicExperienceSchema";
 import {
   ArrowLeft,
   ArrowRight,
   ChevronLeft,
+  ChevronRight,
   CircleDot,
-  HeartPulse,
   Sparkles,
   ShieldCheck,
   Stars,
@@ -34,14 +34,7 @@ const landingContractEcho = {
 void landingContractEcho;
 
 function BrandMark() {
-  return (
-    <div role="img" aria-label="MEDORA Health Care Eco System" className="relative grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-[1.35rem] bg-gradient-to-br from-cyan-500 via-teal-500 to-violet-600 shadow-lg shadow-cyan-900/10">
-      <span aria-hidden="true" className="grid h-9 w-9 place-items-center rounded-2xl border border-white/40 bg-slate-950/20 text-white">
-        <HeartPulse className="h-5 w-5" />
-      </span>
-      <img src={MEDORA_LOGO_MARK} alt="" onError={event => event.currentTarget.classList.add("hidden")} className="absolute inset-0 h-full w-full object-contain" />
-    </div>
-  );
+  return <MedoraLogo className="h-14 w-14 shadow-lg shadow-cyan-900/10" />;
 }
 
 function SectionKicker({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
@@ -80,7 +73,7 @@ export default function Welcome() {
             </div>
           </a>
           <div className="flex shrink-0 items-center gap-2">
-            <Badge variant="outline" className="hidden border-cyan-200/30 bg-white/10 text-cyan-100 sm:flex"><ShieldCheck className="mr-1 h-3.5 w-3.5" />{copy.secureAccess}</Badge>
+            <Badge variant="outline" className="hidden border-cyan-200/30 bg-white/10 text-cyan-100 sm:flex"><ShieldCheck className="me-1 h-3.5 w-3.5" />{copy.secureAccess}</Badge>
             <LanguageSwitcher compact />
           </div>
         </header>
@@ -97,8 +90,8 @@ export default function Welcome() {
             <h1 className="max-w-4xl text-4xl font-black leading-[1.02] tracking-[-0.04em] text-white sm:text-6xl lg:text-7xl">{copy.title}</h1>
             <p className="mt-6 max-w-2xl text-base leading-8 text-cyan-50/78 sm:text-lg">{copy.subtitle}</p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <Button asChild size="lg" className="h-12 rounded-2xl bg-white px-6 text-[#07111f] shadow-[0_16px_40px_rgba(255,255,255,0.18)] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="mr-2 h-4 w-4" /></a></Button>
-              <Button asChild size="lg" variant="ghost" className="h-12 rounded-2xl border border-white/15 bg-white/5 px-4 text-white hover:bg-white/10"><a href={welcomeRoutes.workspace}>{copy.workspace}<ChevronLeft className="mr-2 h-4 w-4" /></a></Button>
+              <Button asChild size="lg" className="h-12 rounded-2xl bg-white px-6 text-[#07111f] shadow-[0_16px_40px_rgba(255,255,255,0.18)] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="ms-2 h-4 w-4" /></a></Button>
+              <Button asChild size="lg" variant="ghost" className="h-12 rounded-2xl border border-white/15 bg-white/5 px-4 text-white hover:bg-white/10"><a href={welcomeRoutes.workspace}>{copy.workspace}{direction === "rtl" ? <ChevronLeft className="ms-2 h-4 w-4" /> : <ChevronRight className="ms-2 h-4 w-4" />}</a></Button>
             </div>
             <div className="mt-10 grid gap-3 sm:grid-cols-3">
               {copy.heroMetrics.map(metric => (
@@ -150,7 +143,7 @@ export default function Welcome() {
           </div>
         </section>
 
-        <section id="platform" className="scroll-mt-10 py-16 sm:py-20">
+        <section id="platform" className="scroll-mt-10 py-12 sm:py-16">
           <SectionKicker dark>{copy.platformKicker}</SectionKicker>
           <div className="grid gap-8 lg:grid-cols-[.84fr_1.16fr] lg:items-end">
             <div>
@@ -160,8 +153,8 @@ export default function Welcome() {
           </div>
           <div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {copy.features.map(({ icon: Icon, title, body }) => (
-              <article key={title} className="group rounded-[1.8rem] border border-white/10 bg-white/6 p-6 shadow-[0_10px_30px_rgba(2,8,23,0.12)] backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:bg-white/10">
-                <div className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-cyan-400/14 text-cyan-200"><Icon className="h-5 w-5" /></div>
+              <article key={title} className="group h-full rounded-[1.8rem] border border-white/10 bg-white/6 p-5 shadow-[0_10px_30px_rgba(2,8,23,0.12)] backdrop-blur-xl transition duration-300 hover:-translate-y-1 hover:bg-white/10">
+                <div className="mb-4 grid h-11 w-11 place-items-center rounded-2xl bg-cyan-400/14 text-cyan-200"><Icon className="h-5 w-5" /></div>
                 <h3 className="text-lg font-bold text-white">{title}</h3>
                 <p className="mt-3 text-sm leading-7 text-slate-200/78">{body}</p>
               </article>
@@ -218,11 +211,14 @@ export default function Welcome() {
             <SectionKicker dark><Sparkles className="h-3.5 w-3.5" />MEDORA</SectionKicker>
             <h2 className="text-3xl font-black tracking-tight sm:text-5xl">{copy.ctaTitle}</h2>
             <p className="mt-5 max-w-2xl text-base leading-8 text-slate-200">{copy.ctaBody}</p>
-            <Button asChild size="lg" className="mt-8 h-12 rounded-2xl bg-white px-6 text-[#0d1b2a] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="mr-2 h-4 w-4" /></a></Button>
+            <Button asChild size="lg" className="mt-8 h-12 rounded-2xl bg-white px-6 text-[#0d1b2a] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="ms-2 h-4 w-4" /></a></Button>
           </div>
         </section>
 
-        <footer className="py-8 text-center text-xs leading-6 text-cyan-50/55">{copy.footer}</footer>
+        <footer className="flex flex-col items-center gap-3 py-8 text-center text-xs leading-6 text-cyan-50/55">
+          <MedoraLogo className="h-10 w-10" title="" />
+          <span>{copy.footer}</span>
+        </footer>
       </div>
     </main>
   );

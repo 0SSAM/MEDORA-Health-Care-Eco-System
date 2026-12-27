@@ -18,7 +18,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { startLogin } from "@/const";
+import { MedoraLogo } from "@/components/MedoraLogo";
 import { useIsMobile } from "@/hooks/useMobile";
 import { LayoutDashboard, LogOut, PanelLeft, Users } from "lucide-react";
 import { isAtLogicalEdge, swipeAction } from "@/lib/sidebarGestures";
@@ -46,7 +46,7 @@ export default function DashboardLayout({
     const saved = localStorage.getItem(SIDEBAR_WIDTH_KEY);
     return saved ? parseInt(saved, 10) : DEFAULT_WIDTH;
   });
-  const { loading, user } = useAuth();
+  const { loading, user } = useAuth({ redirectOnUnauthenticated: true, redirectPath: "/login" });
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, sidebarWidth.toString());
@@ -61,6 +61,7 @@ export default function DashboardLayout({
       <div className="flex items-center justify-center min-h-screen">
         <div className="flex flex-col items-center gap-8 p-8 max-w-md w-full">
           <div className="flex flex-col items-center gap-6">
+            <MedoraLogo className="h-16 w-16" />
             <h1 className="text-2xl font-semibold tracking-tight text-center">
               Sign in to continue
             </h1>
@@ -69,7 +70,7 @@ export default function DashboardLayout({
             </p>
           </div>
           <Button
-            onClick={() => startLogin()}
+            onClick={() => window.location.assign("/login")}
             size="lg"
             className="w-full shadow-lg hover:shadow-xl transition-all"
           >
@@ -232,11 +233,7 @@ function DashboardLayoutContent({
                 <PanelLeft className="h-4 w-4 text-muted-foreground" />
               </button>
               <div className={`flex items-center gap-2 min-w-0 ${isCollapsed ? "justify-center w-full" : ""}`}>
-                <img
-                  src="/icons/medora-192.png"
-                  alt="MEDORA"
-                  className="h-8 w-8 rounded-lg object-contain shrink-0"
-                />
+                <MedoraLogo className="h-8 w-8" title="" />
                 {!isCollapsed ? (
                   <span className="font-semibold tracking-tight truncate">
                     MEDORA

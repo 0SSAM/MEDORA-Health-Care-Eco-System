@@ -10,7 +10,7 @@ import {
   hasJurisdictionScope,
   hasOrganizationBranchJurisdictionScope,
 } from "@/lib/scope";
-import { MEDORA_LOGO_MARK } from "@/lib/brand";
+import { MedoraLogo } from "@/components/MedoraLogo";
 import { useLocalization } from "@/contexts/LocalizationContext";
 import {
   listDurableOfflineDrafts,
@@ -1459,7 +1459,7 @@ const inlineTaskSurfaceModules = new Set([
 ]);
 
 export default function Home() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout } = useAuth({ redirectOnUnauthenticated: true, redirectPath: "/login" });
   const [logoutError, setLogoutError] = useState("");
   const localization = useLocalization();
   const setLocation = (path: string) => window.location.assign(path);
@@ -2285,7 +2285,7 @@ export default function Home() {
     };
   }, [online, user, serverDrafts, enqueueDraft]);
 
-  if (loading)
+  if (loading || !user)
     return (
       <div
         dir={direction}
@@ -2300,22 +2300,22 @@ export default function Home() {
           aria-hidden="true"
         />
         <div className="relative z-10 flex w-full max-w-sm flex-col items-center rounded-[2rem] border border-white/80 bg-white/75 px-8 py-10 text-center shadow-[0_24px_80px_rgba(13,27,42,0.12)] backdrop-blur-xl">
-          <div
-            className="aldo-brand-mark grid h-16 w-16 place-items-center rounded-[1.35rem] shadow-lg shadow-cyan-900/10"
-            aria-label="MEDORA"
-          >
-            <img
-              src={MEDORA_LOGO_MARK}
-              alt="MEDORA"
-              className="h-12 w-12 object-contain"
-            />
-          </div>
+          <MedoraLogo className="h-16 w-16 rounded-[1.35rem] shadow-lg shadow-cyan-900/10" />
           <p className="mt-5 text-lg font-bold tracking-tight text-[#0d1b2a]">
             {t("home.brandName")}
           </p>
           <p className="mt-2 text-sm text-slate-500">
-            {t("home.loadingSession")}
+            {loading
+              ? t("home.loadingSession")
+              : language === "en"
+                ? "You are signed out, or the session could not be verified. Redirecting to sign-in…"
+                : "أنت غير مسجل الدخول، أو تعذر التحقق من الجلسة. جارٍ التوجيه إلى تسجيل الدخول…"}
           </p>
+          {!loading && !user ? (
+            <Button type="button" className="mt-5 bg-[#0d1b2a] hover:bg-[#16324a]" onClick={() => window.location.assign("/login")}>
+              {language === "en" ? "Go to sign-in" : "الذهاب إلى تسجيل الدخول"}
+            </Button>
+          ) : null}
           <div className="mt-6 h-1.5 w-40 overflow-hidden rounded-full bg-slate-100">
             <div className="aldo-loading-bar h-full w-1/2 rounded-full bg-gradient-to-l from-cyan-500 to-teal-300" />
           </div>
@@ -2384,16 +2384,7 @@ export default function Home() {
         >
           <div className="flex min-h-20 shrink-0 items-center justify-between border-b border-white/10 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <div
-                className="aldo-brand-mark grid h-10 w-10 shrink-0 place-items-center rounded-2xl"
-                aria-label="MEDORA"
-              >
-                <img
-                  src={MEDORA_LOGO_MARK}
-                  alt="MEDORA"
-                  className="h-8 w-8 object-contain"
-                />
-              </div>
+              <MedoraLogo className="h-10 w-10" title="" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-bold tracking-tight">
                   {t("home.brandName")}

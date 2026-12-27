@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
+import { MedoraLogo } from "@/components/MedoraLogo";
 
 export default function SupplyHubPage() {
   const S = useConfirmedScope() ?? NO_SCOPE;
@@ -37,7 +38,7 @@ export default function SupplyHubPage() {
 
   return (
     <div dir="rtl" className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6">
-      <h1 className="text-2xl font-bold">سلسلة الإمداد والمشتريات</h1>
+      <div className="flex items-center gap-3"><MedoraLogo className="h-11 w-11" title="" /><h1 className="text-2xl font-bold">سلسلة الإمداد والمشتريات</h1></div>
       {flash && <div className="rounded bg-slate-800 px-4 py-2 text-sm" data-testid="flash">{flash}</div>}
 
       <div className="grid md:grid-cols-2 gap-4">

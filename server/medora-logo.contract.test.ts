@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const logoPrimary = "/manus-storage/medora-logo-primary_d28c1488.png";
-const logoMark = "/manus-storage/medora-logo-primary-512_f58d6a48.png";
+const logoPrimary = "/logo/medora-logo.svg";
+const logoMark = "/icons/medora-512.png";
 
 describe("MEDORA logo surfaces", () => {
   it("uses the approved shared logo on application entry surfaces", () => {
@@ -18,6 +18,6 @@ describe("MEDORA logo surfaces", () => {
     expect(publicBranding).toContain(logoPrimary);
     expect(publicBranding).toContain(logoMark);
     expect(publicBranding).not.toContain('href="/icon-192.svg"');
-    expect(publicBranding).not.toContain('<svg viewBox="0 0 48 48"');
+    expect(publicBranding).not.toContain("/manus-storage/");
   });
 });

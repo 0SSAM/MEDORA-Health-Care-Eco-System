@@ -98,10 +98,17 @@ export function useAuth(options?: UseAuthOptions) {
     logoutMutation.isPending,
   ]);
 
+  // A network failure (offline) is not proof of being signed out: only a
+  // successful empty session or an explicit UNAUTHORIZED response is.
+  const authErrorCode = (meQuery.error as { data?: { code?: string } } | null)?.data?.code;
+  const definitivelySignedOut =
+    !state.user && (!meQuery.error || authErrorCode === "UNAUTHORIZED");
+
   useEffect(() => {
     if (!redirectOnUnauthenticated) return;
     if ((meQuery.isLoading && !authCheckTimedOut) || logoutMutation.isPending) return;
     if (state.user) return;
+    if (!definitivelySignedOut) return;
     if (typeof window === "undefined") return;
     if (redirectPath && window.location.pathname === redirectPath) return;
 
@@ -118,6 +125,7 @@ export function useAuth(options?: UseAuthOptions) {
     meQuery.isLoading,
     authCheckTimedOut,
     state.user,
+    definitivelySignedOut,
   ]);
 
   return {

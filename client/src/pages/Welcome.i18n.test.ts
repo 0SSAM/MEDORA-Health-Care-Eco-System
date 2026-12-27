@@ -34,7 +34,7 @@ describe("Welcome bilingual header and public landing contract", () => {
     expect(source).toContain('className="min-w-0"');
     expect(source).toContain('className="truncate text-sm font-bold tracking-tight sm:text-base">{copy.brandTitle}</p>');
     expect(source).toContain('className="flex shrink-0 items-center gap-2"');
-    expect(source).toContain('onError={event => event.currentTarget.classList.add("hidden")}');
-    expect(source).toContain('aria-label="MEDORA Health Care Eco System"');
+    expect(source).toContain('import { MedoraLogo } from "@/components/MedoraLogo";');
+    expect(source).not.toContain("manus-storage");
   });
 });

@@ -23,6 +23,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { verifyInternalPassword } from "../domain/internal-auth";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -498,6 +499,49 @@ async function applyMigrationsTiDb(url: string): Promise<void> {
   }
 }
 
+
+/**
+ * Demo/test account removal (user instruction: no demo account at all).
+ * Deactivates any credential that is a known demo login — username
+ * demo/test, or the legacy default admin/admin — and revokes its sessions.
+ * Safety guard: never deactivate the last remaining active credential, so a
+ * sole-admin install is not locked out; it logs a warning instead. The real
+ * admin (generated/changed password) and role accounts are untouched.
+ */
+export async function deactivateDemoCredentials(url: string): Promise<number> {
+  const conn = await createConnection({ uri: url });
+  try {
+    const [tables] = await conn.query(
+      "SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'internal_credentials'",
+    );
+    if (Number((tables as Array<{ count: number }>)[0]?.count ?? 0) !== 1) return 0;
+    const [rows] = await conn.query(
+      "SELECT id, userId, username, passwordHash FROM `internal_credentials` WHERE active = 1",
+    );
+    const creds = rows as Array<{ id: number; userId: number; username: string; passwordHash: string }>;
+    const isDemo = (c: { username: string; passwordHash: string }) =>
+      ["demo", "test", "demo-admin", "test-admin"].includes(c.username.toLowerCase()) ||
+      (c.username.toLowerCase() === "admin" && verifyInternalPassword("admin", c.passwordHash));
+    const demos = creds.filter(isDemo);
+    if (!demos.length) return 0;
+    if (creds.length - demos.length < 1) {
+      warn("demo credential present but it is the only active login; refusing to lock out the install — set MEDORA_ADMIN_PASSWORD and re-provision");
+      return 0;
+    }
+    for (const demo of demos) {
+      await conn.query("UPDATE `internal_credentials` SET active = 0 WHERE id = ?", [demo.id]);
+      await conn.query(
+        "UPDATE `internal_sessions` SET revokedAt = NOW() WHERE userId = ? AND revokedAt IS NULL",
+        [demo.userId],
+      ).catch(() => undefined);
+      log(`deactivated demo/test credential: ${demo.username}`);
+    }
+    return demos.length;
+  } finally {
+    await conn.end();
+  }
+}
+
 async function databaseAlreadyProvisioned(url: string): Promise<boolean> {
   const conn = await createConnection({ uri: url });
   try {
@@ -521,6 +565,7 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
     await migrate(drizzle(url), { migrationsFolder: path.join(ROOT, "drizzle") });
   }
   await applyJurisdictionRepair();
+  await deactivateDemoCredentials(url);
 
   const markerPath = path.join(DATA_DIR, BOOTSTRAP_MARKER);
   // The marker lives on local disk, which is ephemeral on hosts like Render.
@@ -533,7 +578,22 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
 
   log("first boot: provisioning the administrative account and reference data…");
   process.env.MEDORA_ADMIN_USERNAME = process.env.MEDORA_ADMIN_USERNAME || "admin";
-  process.env.MEDORA_ADMIN_PASSWORD = process.env.MEDORA_ADMIN_PASSWORD || "admin";
+  if (!process.env.MEDORA_ADMIN_PASSWORD) {
+    // No demo/default password: generate a strong initial password and store
+    // it in the private data directory (never logged, never committed).
+    const generated = randomBytes(18).toString("base64url");
+    process.env.MEDORA_ADMIN_PASSWORD = generated;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const secretPath = path.join(DATA_DIR, "initial-admin-password.txt");
+      fs.writeFileSync(secretPath, `username: ${process.env.MEDORA_ADMIN_USERNAME}
+password: ${generated}
+`, { mode: 0o600 });
+      log(`initial admin password generated and stored privately at ${secretPath} — change it after first login`);
+    } catch {
+      warn("could not store the generated initial admin password; set MEDORA_ADMIN_PASSWORD explicitly");
+    }
+  }
 
   const provisioned = runSeedScript("provision-medora.mjs", process.env.MEDORA_SEED_DRUGS === "0" ? [] : ["--drugs", path.join(ROOT, "data", "egyptian-drugs.csv")]);
   const rbacSeeded = runSeedScript("seed-rbac-and-roles.mjs");
