@@ -58,7 +58,8 @@ const copy = {
     errPassword: "أدخل كلمة المرور للمتابعة.",
     errServer: "أدخل عنوان سيرفر صحيحاً يبدأ بـ http:// أو https://",
     errRateLimited: "تم إيقاف المحاولات مؤقتاً للحماية. انتظر قليلاً ثم حاول مرة أخرى.",
-    errVerify: "تعذر التحقق من البيانات حالياً. تأكد من الاتصال وحاول مرة أخرى.",
+    errVerify: "تعذر الوصول إلى السيرفر حالياً. تأكد من الاتصال بالإنترنت وعنوان السيرفر ثم حاول مرة أخرى (قد يستغرق السيرفر المجاني دقيقة للاستيقاظ).",
+    errRejected: "رفض السيرفر طلب الدخول (سياسة أمان). حدّث التطبيق لآخر نسخة أو تواصل مع المسؤول.",
     errResetLink: "تعذر تحديث كلمة المرور. قد يكون الرابط منتهياً أو مستخدماً من قبل.",
   },
   en: {
@@ -104,7 +105,8 @@ const copy = {
     errPassword: "Enter your password to continue.",
     errServer: "Enter a valid server address starting with http:// or https://",
     errRateLimited: "Attempts are temporarily paused for protection. Wait a moment and try again.",
-    errVerify: "Your details could not be verified right now. Check your connection and try again.",
+    errVerify: "Could not reach the server. Check your internet connection and server address, then try again (the free server may take a minute to wake).",
+    errRejected: "The server rejected the sign-in request (security policy). Update the app or contact your admin.",
     errResetLink: "The password could not be updated. The link may be expired or already used.",
   },
 } as const;
@@ -151,7 +153,7 @@ export default function Login() {
       // server-backed session rather than an in-memory SPA state.
       window.location.assign("/workspace");
     },
-    onError: error => setInternalError(error.data?.code === "TOO_MANY_REQUESTS" ? t.errRateLimited : t.errVerify),
+    onError: error => setInternalError(error.data?.code === "TOO_MANY_REQUESTS" ? t.errRateLimited : error.data?.httpStatus === 403 ? t.errRejected : t.errVerify),
   });
   const completeReset = trpc.auth.resetPassword.useMutation({
     onSuccess: result => {

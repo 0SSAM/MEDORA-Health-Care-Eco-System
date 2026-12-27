@@ -77,3 +77,24 @@ describe("security middleware boundaries", () => {
     expect(createContentSecurityPolicy("https://analytics.example.test", false)).not.toContain("upgrade-insecure-requests");
   });
 });
+
+describe("packaged client origins (APK/Electron login)", () => {
+  it.each(["capacitor://localhost", "https://localhost", "http://localhost"])(
+    "allows mutation from %s even with sec-fetch-site cross-site",
+    origin => {
+      expect(securityInternals.allowedCrossOrigin(origin)).toBe(origin);
+      const req = {
+        method: "POST",
+        headers: { origin, "sec-fetch-site": "cross-site" },
+        hostname: "medora-health-care-eco-system.onrender.com",
+        protocol: "https",
+        get: (name: string) => (name === "host" ? "medora-health-care-eco-system.onrender.com" : undefined),
+      } as never;
+      expect(securityInternals.isTrustedMutationRequest(req)).toEqual({ allowed: true });
+    },
+  );
+  it("still blocks unknown cross-site origins", () => {
+    expect(securityInternals.allowedCrossOrigin("https://evil.example")).toBeUndefined();
+    expect(securityInternals.allowedCrossOrigin("capacitor://evil.example")).toBeUndefined();
+  });
+});

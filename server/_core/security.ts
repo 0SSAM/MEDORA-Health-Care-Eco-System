@@ -27,7 +27,7 @@ function normalizedOrigin(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
     const parsed = new URL(value);
-    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== "/" && parsed.pathname !== "") return undefined;
+    if (!/^(https?|capacitor):$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== "/" && parsed.pathname !== "") return undefined;
     return `${parsed.protocol}//${parsed.host}`.toLowerCase();
   } catch {
     return undefined;
@@ -76,6 +76,11 @@ export function allowedCrossOrigin(origin: string | undefined): string | undefin
 export function isTrustedMutationRequest(req: Request): SecurityDecision {
   const method = req.method.toUpperCase();
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) return { allowed: true };
+
+  // Packaged clients (Capacitor APK: capacitor://localhost, Electron:
+  // http(s)://localhost) authenticate with a session header, not cookies,
+  // so they are exempt from the browser CSRF checks below.
+  if (allowedCrossOrigin(firstHeader(req.headers.origin))) return { allowed: true };
 
   const secFetchSite = firstHeader(req.headers["sec-fetch-site"]);
   if (secFetchSite === "cross-site") return { allowed: false, status: 403, reason: "cross-site request blocked" };
