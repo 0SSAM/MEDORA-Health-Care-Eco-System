@@ -37,7 +37,7 @@ const visualLower = visual.toLowerCase();
 const visualChecks = {
   bilingualCopy: visual.includes("language === \"en\"") && visual.includes("منظومة الرعاية الصحية المتكاملة"),
   rtl: visual.includes("dir={direction}"),
-  accessibleBrand: visual.includes('role="img"') && visual.includes('aria-label='),
+  accessibleBrand: visual.includes("MedoraLogo") && visual.includes("aria-label=") && readFileSync("client/src/components/MedoraLogo.tsx", "utf8").includes('"img"'),
   responsiveLayout: /sm:|md:|lg:/.test(visual),
   touchFriendly: /min-h-|h-\d+|p-\d+/.test(visual),
   reducedExternalDependency: visualLower.includes("public preview must stay independent of production auth/trpc apis"),
