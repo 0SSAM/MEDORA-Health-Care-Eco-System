@@ -7,8 +7,11 @@
  * server base URL. Resolution order:
  *   1. URL saved on the login screen (localStorage "medora.serverUrl")
  *   2. Build-time VITE_MEDORA_SERVER_URL
- *   3. Same origin (empty base) for the regular web deployment
+ *   3. DEFAULT_PACKAGED_SERVER_URL for packaged clients (APK / desktop)
+ *   4. Same origin (empty base) for the regular web deployment
  */
+
+export const DEFAULT_PACKAGED_SERVER_URL = "https://medora-health-care-eco-system.onrender.com";
 
 const SERVER_URL_KEY = "medora.serverUrl";
 const INTERNAL_SESSION_KEY = "medora.internalSessionToken";
@@ -31,16 +34,28 @@ export function isNativeApp(): boolean {
   return Boolean(capacitor?.isNativePlatform?.()) || window.location.protocol === "capacitor:";
 }
 
+export function isPackagedClient(): boolean {
+  if (typeof window === "undefined") return false;
+  return isNativeApp() || /electron/i.test(window.navigator?.userAgent ?? "");
+}
+
+/** Pure resolution order, exported for tests. */
+export function resolveServerBaseUrl(saved: string | null | undefined, buildTime: string | null | undefined, packaged: boolean): string {
+  return normalizeServerUrl(saved)
+    || normalizeServerUrl(buildTime)
+    || (packaged ? DEFAULT_PACKAGED_SERVER_URL : "");
+}
+
 export function getServerBaseUrl(): string {
+  let saved: string | null = null;
   if (typeof window !== "undefined") {
     try {
-      const saved = normalizeServerUrl(window.localStorage.getItem(SERVER_URL_KEY));
-      if (saved) return saved;
+      saved = window.localStorage.getItem(SERVER_URL_KEY);
     } catch {
       // Storage can be unavailable in some WebViews; fall through.
     }
   }
-  return normalizeServerUrl(import.meta.env.VITE_MEDORA_SERVER_URL as string | undefined);
+  return resolveServerBaseUrl(saved, import.meta.env.VITE_MEDORA_SERVER_URL as string | undefined, isPackagedClient());
 }
 
 export function setServerBaseUrl(value: string): string {

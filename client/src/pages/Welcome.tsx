@@ -61,7 +61,6 @@ export default function Welcome() {
   const Arrow = direction === "rtl" ? ArrowLeft : ArrowRight;
   const CommandIcon = publicExperienceIcons.command;
   const TrustIcon = publicExperienceIcons.trust;
-  const AccessIcon = publicExperienceIcons.access;
   const TruthIcon = publicExperienceIcons.truth;
 
   return (
@@ -100,10 +99,6 @@ export default function Welcome() {
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Button asChild size="lg" className="h-12 rounded-2xl bg-white px-6 text-[#07111f] shadow-[0_16px_40px_rgba(255,255,255,0.18)] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="mr-2 h-4 w-4" /></a></Button>
               <Button asChild size="lg" variant="ghost" className="h-12 rounded-2xl border border-white/15 bg-white/5 px-4 text-white hover:bg-white/10"><a href={welcomeRoutes.workspace}>{copy.workspace}<ChevronLeft className="mr-2 h-4 w-4" /></a></Button>
-            </div>
-            <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-amber-300/20 bg-amber-300/10 px-4 py-2 text-xs font-semibold text-amber-100">
-              <AccessIcon className="h-3.5 w-3.5" />
-              {copy.adminBootstrap}
             </div>
             <div className="mt-10 grid gap-3 sm:grid-cols-3">
               {copy.heroMetrics.map(metric => (

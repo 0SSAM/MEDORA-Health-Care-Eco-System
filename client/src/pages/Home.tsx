@@ -87,6 +87,8 @@ import {
   hasAssignedPrescriptionJurisdiction,
 } from "@/lib/prescriptionAccessScope";
 import { OfflineStatusIndicator } from "@/components/OfflineStatusIndicator";
+import { OfflineDraftComposer } from "@/components/OfflineDraftComposer";
+import { buildDeviceTrustContext } from "@/lib/offlineDrafts";
 import { ScreenCaptureProtection } from "@/components/ScreenCaptureProtection";
 import { OperationalWorkflowGuide } from "@/components/OperationalWorkflowGuide";
 import { ManagerOperationalIntelligence } from "@/components/ManagerOperationalIntelligence";
@@ -2192,7 +2194,7 @@ export default function Home() {
         for (const draft of drafts) {
           if (
             draft.status === "conflict" ||
-            draft.status === "failed" ||
+            (draft.status === "failed" && (draft.attempts ?? 0) >= 5) ||
             !["customerCare", "callCentre"].includes(draft.module)
           )
             continue;
@@ -2210,11 +2212,20 @@ export default function Home() {
             )
           );
           try {
-            await enqueueDraft.mutateAsync({
+            const enqueued = await enqueueDraft.mutateAsync({
               idempotencyKey: draft.idempotencyKey,
               module: draft.module as "customerCare" | "callCentre",
               payload: draft.payload,
             });
+            // Auto-replay into the real record when the device is attested;
+            // otherwise the draft stays queued on the server for manual review.
+            const deviceTrust = buildDeviceTrustContext();
+            if (deviceTrust && enqueued.status === "queued") {
+              await replayDraft.mutateAsync({
+                draftId: enqueued.draftId,
+                deviceTrust,
+              });
+            }
             removeOfflineDraft(draft.id);
             setOfflineDrafts(current =>
               current.filter(item => item.id !== draft.id)
@@ -2233,6 +2244,7 @@ export default function Home() {
                 : undefined,
               lastError: message,
               lastAttemptAt: Date.now(),
+              attempts: (draft.attempts ?? 0) + 1,
             });
             setOfflineDrafts(current =>
               current.map(item =>
@@ -3270,6 +3282,19 @@ export default function Home() {
                 onRetryConflict={async () => {
                   const latest = await listDurableOfflineDrafts();
                   setOfflineDrafts(latest);
+                }}
+              />
+            )}
+            {user && canSeeServiceDrafts && (
+              <OfflineDraftComposer
+                module={active === "callCentre" ? "callCentre" : "customerCare"}
+                branchId={activeBranchId ?? localization.cachedBranchId}
+                online={online}
+                onQueued={async () => {
+                  const latest = await listDurableOfflineDrafts();
+                  setOfflineDrafts(latest);
+                  // Nudge the sync loop when already online.
+                  if (online) window.dispatchEvent(new Event("online"));
                 }}
               />
             )}

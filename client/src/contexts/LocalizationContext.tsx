@@ -17,6 +17,10 @@ type ClientLocalization = {
   setCountry: (countryCode: string) => void;
   setLanguage: (language: "ar" | "en") => void;
   branchId: number | null;
+  /** Last server-confirmed branch, cached for offline draft entry only.
+   * The server re-validates branch access on replay; never used to grant
+   * regulated scope. */
+  cachedBranchId: number | null;
   jurisdictionId: number | null;
   branches: Array<{ id: number; nameAr: string; countryCode: string }>;
   setBranchId: (branchId: number) => void;
@@ -741,6 +745,19 @@ export function LocalizationProvider({ children }: { children: ReactNode }) {
     },
     setLanguage,
     branchId: confirmedBranch?.branch?.id ?? null,
+    cachedBranchId: (() => {
+      const confirmedId = confirmedBranch?.branch?.id;
+      try {
+        if (confirmedId) {
+          window.localStorage.setItem("medora-cached-branch-id", String(confirmedId));
+          return confirmedId;
+        }
+        const cached = Number(window.localStorage.getItem("medora-cached-branch-id"));
+        return Number.isInteger(cached) && cached > 0 ? cached : null;
+      } catch {
+        return confirmedId ?? null;
+      }
+    })(),
     jurisdictionId: confirmedBranch?.assignment?.jurisdictionId ?? null,
     branches,
     setBranchId: (branchId) => {

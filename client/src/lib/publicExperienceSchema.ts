@@ -29,7 +29,6 @@ type ExperienceCopy = {
   secureAccess: string;
   login: string;
   workspace: string;
-  adminBootstrap: string;
   floatingPanelTitle: string;
   floatingPanelBody: string;
   heroMetrics: HeroMetric[];
@@ -63,7 +62,6 @@ export const publicExperienceSchema: Record<ExperienceLocale, ExperienceCopy> = 
     secureAccess: "Secure access",
     login: "Sign in securely",
     workspace: "Enter your workspace",
-    adminBootstrap: "Bootstrap admin: admin / admin",
     floatingPanelTitle: "Magnetic operating surface",
     floatingPanelBody: "A public landing experience that explains the product honestly, preserves governance language, and funnels the operator into the protected workspace without pretending that gated integrations are already live.",
     heroMetrics: [
@@ -119,7 +117,6 @@ export const publicExperienceSchema: Record<ExperienceLocale, ExperienceCopy> = 
     secureAccess: "دخول آمن",
     login: "تسجيل الدخول بأمان",
     workspace: "دخول مساحة العمل",
-    adminBootstrap: "حساب الإدارة الأولي: admin / admin",
     floatingPanelTitle: "سطح تشغيل جذّاب ومنضبط",
     floatingPanelBody: "صفحة عامة تشرح المنتج بصدق، وتحافظ على لغة الحوكمة، وتقود المشغّل إلى المساحة المحمية من دون الادعاء بأن التكاملات المقيدة أصبحت حيّة بالفعل.",
     heroMetrics: [

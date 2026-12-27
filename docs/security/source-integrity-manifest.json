@@ -27,7 +27,7 @@
     },
     {
       "path": "client/src/pages/Home.tsx",
-      "sha256": "1e1936781a7e22e05679a89514d5f28c75daaf9fb8b91cf2ede08d7e63843ad6"
+      "sha256": "92565232fcef3d868d75bfe425508333bdbd3a235d6f6e7aeaae765a2eaf0a42"
     },
     {
       "path": "client/src/components/ScreenCaptureProtection.tsx",

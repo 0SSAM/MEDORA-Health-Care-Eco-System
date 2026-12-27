@@ -84,18 +84,29 @@ function bundledMariaDbAvailable() {
   return fs.existsSync(executable("mariadbd.exe"));
 }
 
+// Central server the packaged desktop connects to by default. Override with
+// MEDORA_SERVER_URL or userData/server.json {"serverUrl": "..."}; set either
+// to "local" (or "" in server.json) to run the embedded offline server.
+const DEFAULT_SERVER_URL = "https://medora-health-care-eco-system.onrender.com";
+
 function configuredServerUrl() {
-  if (process.env.MEDORA_SERVER_URL) return process.env.MEDORA_SERVER_URL.replace(/\/+$/, "");
+  if (process.env.MEDORA_SERVER_URL !== undefined) {
+    const value = process.env.MEDORA_SERVER_URL.trim();
+    return value === "" || value === "local" ? "" : value.replace(/\/+$/, "");
+  }
   try {
     const configPath = path.join(app.getPath("userData"), "server.json");
     if (fs.existsSync(configPath)) {
       const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
-      if (parsed.serverUrl) return String(parsed.serverUrl).replace(/\/+$/, "");
+      if ("serverUrl" in parsed) {
+        const value = String(parsed.serverUrl ?? "").trim();
+        return value === "" || value === "local" ? "" : value.replace(/\/+$/, "");
+      }
     }
   } catch {
-    // Ignore malformed local config and fall back to the embedded server.
+    // Ignore malformed local config and fall back to the default server.
   }
-  return "";
+  return DEFAULT_SERVER_URL;
 }
 
 function configureEmbeddedRuntime() {
@@ -210,9 +221,15 @@ async function boot() {
     const serverUrl = configuredServerUrl();
     if (serverUrl) {
       // Remote-server mode: the desktop copy is a client of the deployed
-      // MEDORA server, exactly like the Android APK.
-      await createWindow(serverUrl);
-      return;
+      // MEDORA server, exactly like the Android APK. If the central server
+      // is unreachable (offline), fall back to the embedded local server so
+      // the desktop keeps working; local data stays separate until sync.
+      try {
+        await createWindow(serverUrl);
+        return;
+      } catch (remoteError) {
+        console.error("Central server unreachable, starting embedded local server:", remoteError);
+      }
     }
     configureEmbeddedRuntime();
     if (bundledMariaDbAvailable()) {

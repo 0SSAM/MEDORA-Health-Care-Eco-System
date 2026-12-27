@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canQueueOfflineDraft, enqueueOfflineDraft, isOfflinePayloadSafe } from "./offlineQueue";
+import { canQueueOfflineDraft, decryptPayload, encryptPayload, enqueueOfflineDraft, generateDeviceKey, isOfflinePayloadSafe } from "./offlineQueue";
 
 describe("limited offline mode", () => {
   it("allows only non-regulated drafts", () => {
@@ -19,12 +19,29 @@ describe("limited offline mode", () => {
     })).rejects.toThrow("regulated-or-sensitive-offline-draft-blocked");
   });
 
-  it("fails closed for sensitive fields even when regulated is false", async () => {
+  it("fails closed for clinical/secret fields even when regulated is false", async () => {
     await expect(enqueueOfflineDraft({
       idempotencyKey: "sensitive-1",
       module: "notes",
-      payload: { email: "person@example.com" },
+      payload: { diagnosis: "Z00" },
       regulated: false,
     })).rejects.toThrow("regulated-or-sensitive-offline-draft-blocked");
+    expect(isOfflinePayloadSafe({ nested: { prescriptionId: 5 } })).toBe(false);
+    expect(isOfflinePayloadSafe({ token: "abc" })).toBe(false);
+  });
+
+  it("allows contact fields because payloads are encrypted at rest", () => {
+    expect(canQueueOfflineDraft({ regulated: false, payload: { fullName: "Ahmed", phone: "01001234567", branchId: 1 } })).toBe(true);
+  });
+
+  it("encrypts and decrypts payloads with a device key (AES-GCM)", async () => {
+    const key = await generateDeviceKey();
+    const payload = { fullName: "Ahmed Samy", phone: "01001234567", branchId: 3 };
+    const encrypted = await encryptPayload(key, payload);
+    expect(encrypted.data).not.toContain("Ahmed");
+    expect(encrypted.data).not.toContain("01001234567");
+    await expect(decryptPayload(key, encrypted)).resolves.toEqual(payload);
+    const otherKey = await generateDeviceKey();
+    await expect(decryptPayload(otherKey, encrypted)).rejects.toThrow();
   });
 });

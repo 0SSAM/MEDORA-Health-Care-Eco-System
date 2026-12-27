@@ -11,15 +11,18 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { router, protectedProcedure } from "../_core/trpc";
 import { getDb } from "../db";
+import { ALLOWED_SYNC_ENTITIES } from "../domain/offline-sync-policy";
 
 const changeSchema = z.object({
-  entityType: z.string().min(1).max(64),
+  // Narrow allowlist: regulated entities never travel generic sync.
+  entityType: z.enum(ALLOWED_SYNC_ENTITIES),
   entityId: z.string().min(1).max(128),
   op: z.enum(["upsert", "delete"]),
   payload: z.unknown().nullable(),
   version: z.number().int().nonnegative(),
   deviceId: z.string().min(1).max(128),
   ts: z.number().int().nonnegative(),
+  idempotencyKey: z.string().min(8).max(160).optional(),
 });
 
 async function dbOrThrow(): Promise<any> {
@@ -52,11 +55,23 @@ async function ensureTables(db: any): Promise<void> {
       version BIGINT NOT NULL,
       device_id VARCHAR(128) NOT NULL,
       ts BIGINT NOT NULL,
+      idempotency_key VARCHAR(160) NULL,
       created_at DATETIME NOT NULL,
       INDEX idx_sync_org_ts (organization_id, ts),
-      UNIQUE KEY uq_sync_key (organization_id, entity_type, entity_id, device_id, ts)
+      UNIQUE KEY uq_sync_key (organization_id, entity_type, entity_id, device_id, ts),
+      UNIQUE KEY uq_sync_idempotency (organization_id, idempotency_key)
     )
   `);
+  try {
+    await db.execute(sql`ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(160) NULL`);
+  } catch {
+    // Older MySQL-compatible engines may not support IF NOT EXISTS here.
+  }
+  try {
+    await db.execute(sql`ALTER TABLE sync_outbox ADD UNIQUE KEY uq_sync_idempotency (organization_id, idempotency_key)`);
+  } catch {
+    // The index may already exist after a previous migration.
+  }
 
   // Upgrade the legacy outbox in-place when it already exists. Existing rows
   // remain NULL-scoped and are deliberately excluded by all tenant queries;
@@ -147,8 +162,8 @@ export const syncRouter = router({
       for (const c of input.changes) {
         const payloadJson = c.payload == null ? null : JSON.stringify(c.payload);
         const res: any = await db.execute(
-          sql`INSERT INTO sync_outbox (organization_id, entity_type, entity_id, op, payload, version, device_id, ts, created_at)
-              VALUES (${input.organizationId}, ${c.entityType}, ${c.entityId}, ${c.op}, ${payloadJson}, ${c.version}, ${c.deviceId}, ${c.ts}, NOW())
+          sql`INSERT INTO sync_outbox (organization_id, entity_type, entity_id, op, payload, version, device_id, ts, idempotency_key, created_at)
+              VALUES (${input.organizationId}, ${c.entityType}, ${c.entityId}, ${c.op}, ${payloadJson}, ${c.version}, ${c.deviceId}, ${c.ts}, ${c.idempotencyKey ?? null}, NOW())
               ON DUPLICATE KEY UPDATE id=id`,
         );
         accepted += Number(res?.[0]?.affectedRows ?? 0);

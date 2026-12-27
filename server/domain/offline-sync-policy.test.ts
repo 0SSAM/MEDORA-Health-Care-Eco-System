@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertOfflineSyncReady, offlineSyncReadiness, type OfflineSyncContext } from "./offline-sync-policy";
+import { assertOfflineSyncReady, isAllowedSyncEntity, offlineSyncReadiness, type OfflineSyncContext } from "./offline-sync-policy";
 
 const complete: OfflineSyncContext = {
   idempotencyKeyPresent: true,
@@ -20,5 +20,13 @@ describe("offline sync readiness", () => {
   it("allows synchronization only when every offline mutation gate is verified", () => {
     expect(offlineSyncReadiness(complete)).toBe("READY");
     expect(assertOfflineSyncReady(complete)).toBe(true);
+  });
+
+  it("allows only non-regulated entities through generic sync", () => {
+    expect(isAllowedSyncEntity("customerCareDraft")).toBe(true);
+    expect(isAllowedSyncEntity("callCentreDraft")).toBe(true);
+    for (const regulated of ["sale", "prescription", "invoice", "inventoryMutation", "patient", "encounter"]) {
+      expect(isAllowedSyncEntity(regulated)).toBe(false);
+    }
   });
 });
