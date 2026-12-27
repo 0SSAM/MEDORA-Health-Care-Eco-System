@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import { welcomeRoutes } from "./Welcome";
 
 describe("Welcome screen routes", () => {
-  it("keeps public login and authenticated workspace destinations explicit", () => {
+  it("keeps only the public login destination (no workspace entry button)", async () => {
     expect(welcomeRoutes.login).toBe("/login");
-    expect(welcomeRoutes.workspace).toBe("/workspace");
+    expect(welcomeRoutes).not.toHaveProperty("workspace");
+    const { readFileSync } = await import("node:fs");
+    const welcome = readFileSync(new URL("./Welcome.tsx", import.meta.url), "utf8");
+    const schema = readFileSync(new URL("../lib/publicExperienceSchema.ts", import.meta.url), "utf8");
+    expect(welcome).not.toContain("welcomeRoutes.workspace");
+    expect(schema).not.toContain("دخول مساحة العمل");
+    expect(schema).not.toContain("Enter your workspace");
   });
 });
 

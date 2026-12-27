@@ -16,7 +16,7 @@ describe("Welcome bilingual header and public landing contract", () => {
     expect(source).toContain("Public preview must stay independent of production auth/tRPC APIs.");
     expect(source).not.toContain("useAuth");
     expect(source).toContain("welcomeRoutes.login");
-    expect(source).toContain("welcomeRoutes.workspace");
+    expect(source).not.toContain("welcomeRoutes.workspace"); // workspace entry button removed by user request
   });
 
   it("keeps the richer integrated product narrative and safe boundaries", () => {

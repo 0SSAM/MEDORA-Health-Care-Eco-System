@@ -28,7 +28,6 @@ type ExperienceCopy = {
   subtitle: string;
   secureAccess: string;
   login: string;
-  workspace: string;
   floatingPanelTitle: string;
   floatingPanelBody: string;
   heroMetrics: HeroMetric[];
@@ -61,7 +60,6 @@ export const publicExperienceSchema: Record<ExperienceLocale, ExperienceCopy> = 
     subtitle: "MEDORA now presents itself as one coordinated command surface for pharmacy, care operations, finance, delivery, governance, and AI-assisted decision support—calm for operators, explicit for auditors, and bilingual by design.",
     secureAccess: "Secure access",
     login: "Sign in securely",
-    workspace: "Enter your workspace",
     floatingPanelTitle: "Magnetic operating surface",
     floatingPanelBody: "A public landing experience that explains the product honestly, preserves governance language, and funnels the operator into the protected workspace without pretending that gated integrations are already live.",
     heroMetrics: [
@@ -116,7 +114,6 @@ export const publicExperienceSchema: Record<ExperienceLocale, ExperienceCopy> = 
     subtitle: "تعرض MEDORA نفسها الآن كسطح قيادة موحّد للصيدلية والرعاية والمالية والتوصيل والحوكمة والذكاء المساعد—هادئ للمشغّل، وصريح للمدقق، وثنائي اللغة من الأساس.",
     secureAccess: "دخول آمن",
     login: "تسجيل الدخول بأمان",
-    workspace: "دخول مساحة العمل",
     floatingPanelTitle: "سطح تشغيل جذّاب ومنضبط",
     floatingPanelBody: "صفحة عامة تشرح المنتج بصدق، وتحافظ على لغة الحوكمة، وتقود المشغّل إلى المساحة المحمية من دون الادعاء بأن التكاملات المقيدة أصبحت حيّة بالفعل.",
     heroMetrics: [

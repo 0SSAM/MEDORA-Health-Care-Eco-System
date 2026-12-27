@@ -7,8 +7,6 @@ import { publicExperienceIcons, publicExperienceSchema } from "@/lib/publicExper
 import {
   ArrowLeft,
   ArrowRight,
-  ChevronLeft,
-  ChevronRight,
   CircleDot,
   Sparkles,
   ShieldCheck,
@@ -16,7 +14,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-export const welcomeRoutes = { login: "/login", workspace: "/workspace" } as const;
+export const welcomeRoutes = { login: "/login" } as const;
 
 const landingContractEcho = {
   en: {
@@ -91,7 +89,6 @@ export default function Welcome() {
             <p className="mt-6 max-w-2xl text-base leading-8 text-cyan-50/78 sm:text-lg">{copy.subtitle}</p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <Button asChild size="lg" className="h-12 rounded-2xl bg-white px-6 text-[#07111f] shadow-[0_16px_40px_rgba(255,255,255,0.18)] hover:bg-cyan-50"><a href={welcomeRoutes.login}>{copy.login}<Arrow className="ms-2 h-4 w-4" /></a></Button>
-              <Button asChild size="lg" variant="ghost" className="h-12 rounded-2xl border border-white/15 bg-white/5 px-4 text-white hover:bg-white/10"><a href={welcomeRoutes.workspace}>{copy.workspace}{direction === "rtl" ? <ChevronLeft className="ms-2 h-4 w-4" /> : <ChevronRight className="ms-2 h-4 w-4" />}</a></Button>
             </div>
             <div className="mt-10 grid gap-3 sm:grid-cols-3">
               {copy.heroMetrics.map(metric => (
