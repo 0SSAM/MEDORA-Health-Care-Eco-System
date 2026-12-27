@@ -35,3 +35,12 @@ medora-investor-presentation/screenshots
 medora-investor-presentation/sheets
 *.pptx
 *.pdf
+
+# Local data, credentials and backups must never enter image layers
+.medora-data
+medora-role-accounts.json
+backups
+*.enc
+release
+playwright-report
+test-results

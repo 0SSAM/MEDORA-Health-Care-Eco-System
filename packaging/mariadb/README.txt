@@ -1,0 +1,1 @@
+CI downloads the official MariaDB Windows build into this directory before packaging; it is bundled as resources/mariadb. Local builds without it fall back to the embedded MySQL download on first run.

@@ -6,6 +6,7 @@ import {
   hashSessionToken,
   hashAuditRecord,
   isLocked,
+  nextLoginFailureState,
   normalizeInternalUsername,
   verifyInternalPassword,
 } from "./internal-auth";
@@ -56,5 +57,29 @@ describe("internal employee authentication contract", () => {
     expect(() => hashInternalPassword("short")).toThrow();
     expect(() => hashInternalPassword("no-uppercase-password9")).toThrow();
     expect(() => hashInternalPassword("NoNumberPassword")).toThrow();
+  });
+});
+
+describe("login lockout state", () => {
+  it("does not clear an active lock on further failed attempts", () => {
+    const now = new Date("2026-12-27T20:00:00Z");
+    const lockedUntil = new Date(now.getTime() + 10 * 60_000);
+    const state = nextLoginFailureState({ failedAttempts: 0, lockedUntil }, now);
+    expect(state.changed).toBe(false);
+    expect(state.lockedUntil).toEqual(lockedUntil);
+  });
+
+  it("locks after the maximum consecutive failures and counts before that", () => {
+    const now = new Date("2026-12-27T20:00:00Z");
+    expect(nextLoginFailureState({ failedAttempts: 1, lockedUntil: null }, now)).toMatchObject({ failedAttempts: 2, shouldLock: false, changed: true });
+    const locking = nextLoginFailureState({ failedAttempts: INTERNAL_MAX_FAILED_ATTEMPTS - 1, lockedUntil: null }, now);
+    expect(locking.shouldLock).toBe(true);
+    expect(locking.lockedUntil!.getTime()).toBeGreaterThan(now.getTime());
+  });
+
+  it("counts again after a lock has expired", () => {
+    const now = new Date("2026-12-27T20:00:00Z");
+    const state = nextLoginFailureState({ failedAttempts: 0, lockedUntil: new Date(now.getTime() - 1) }, now);
+    expect(state).toMatchObject({ failedAttempts: 1, lockedUntil: null, changed: true });
   });
 });

@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
-const S = { organizationId: 1, branchId: 1, jurisdictionId: 0 };
 
 export default function SupplyHubPage() {
+  const S = useConfirmedScope() ?? NO_SCOPE;
   const [item, setItem] = useState("PARA-500");
   const [qty, setQty] = useState(100);
   const [batch, setBatch] = useState("B001");

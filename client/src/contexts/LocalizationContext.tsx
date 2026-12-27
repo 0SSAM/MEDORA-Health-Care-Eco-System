@@ -17,6 +17,7 @@ type ClientLocalization = {
   setCountry: (countryCode: string) => void;
   setLanguage: (language: "ar" | "en") => void;
   branchId: number | null;
+  organizationId: number | null;
   /** Last server-confirmed branch, cached for offline draft entry only.
    * The server re-validates branch access on replay; never used to grant
    * regulated scope. */
@@ -745,6 +746,7 @@ export function LocalizationProvider({ children }: { children: ReactNode }) {
     },
     setLanguage,
     branchId: confirmedBranch?.branch?.id ?? null,
+    organizationId: confirmedBranch?.branch?.organizationId ?? null,
     cachedBranchId: (() => {
       const confirmedId = confirmedBranch?.branch?.id;
       try {

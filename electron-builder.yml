@@ -17,6 +17,11 @@ files:
   - package.json
   - node_modules/**
   - "!node_modules/.cache/**"
+extraResources:
+  - from: packaging/mariadb
+    to: mariadb
+    filter:
+      - "**/*"
 extraMetadata:
   main: electron/main.cjs
 win:
@@ -25,14 +30,14 @@ win:
     - nsis
   signAndEditExecutable: false
 nsis:
-  artifactName: MEDORA-Windows-Installer-${version}.${ext}
+  artifactName: MEDORA-Windows10-Installer-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
 portable:
-  artifactName: MEDORA-Windows-Portable-${version}.${ext}
+  artifactName: MEDORA-Windows10-Portable-${version}.${ext}
   requestExecutionLevel: user
 linux:
   target:

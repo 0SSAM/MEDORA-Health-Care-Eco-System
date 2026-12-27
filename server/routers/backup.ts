@@ -45,8 +45,9 @@ async function assertScope(userId: number, role: string, organizationId: number,
   const db = await getDb();
   if (!db) throw new Error("database-unavailable");
   if (role !== "admin") {
-    const membership = await db.select({ id: organizationMemberships.id }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userId, userId), eq(organizationMemberships.active, 1))).limit(1);
-    if (!membership.length) throw new Error("scope-forbidden");
+    // Backups export sales/audit data: membership alone is not enough.
+    const membership = await db.select({ id: organizationMemberships.id, organizationRole: organizationMemberships.organizationRole }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userId, userId), eq(organizationMemberships.active, 1))).limit(1);
+    if (!membership.length || !["owner", "org_admin"].includes(membership[0].organizationRole)) throw new Error("scope-forbidden");
   }
   if (branchId) {
     const branch = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.id, branchId), eq(branches.organizationId, organizationId), eq(branches.active, 1))).limit(1);

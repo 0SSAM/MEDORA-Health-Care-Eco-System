@@ -1,12 +1,13 @@
 import { useState } from "react";
+import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
 
-const S = { organizationId: 1, branchId: 1, jurisdictionId: 0 };
 
 const surface = "rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-[0_18px_48px_rgba(15,23,42,0.06)] backdrop-blur";
 const field = "w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-200";
 
 export default function FinanceHubPage() {
+  const S = useConfirmedScope() ?? NO_SCOPE;
   const [memo, setMemo] = useState("قيد يومية");
   const [dAcc, setDAcc] = useState("1100");
   const [cAcc, setCAcc] = useState("4100");

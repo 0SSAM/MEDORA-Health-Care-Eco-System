@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 const S = { wrap: { maxWidth: 420, margin: "0 auto", padding: 16, background: "#f8fafc", minHeight: "100vh", fontFamily: "'Segoe UI', Tahoma, sans-serif" } as const, card: { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 16, marginBottom: 12 } as const, btn: { width: "100%", border: 0, borderRadius: 10, padding: "14px 0", fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 8 } as const };
 function enc(v: unknown) { return encodeURIComponent(JSON.stringify(v)); }
@@ -32,15 +33,16 @@ export default function AttendanceMobile() {
   const [myLng, setMyLng] = useState<number | null>(null);
   const [bio, setBio] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const scope: Scope = { organizationId: 1, branchId: 1, jurisdictionId: 0 };
+  const scope = useConfirmedScope() ?? NO_SCOPE;
   const [fence, setFence] = useState<Fence | null>(null);
   const [rec, setRec] = useState<Rec | null>(null);
   useEffect(() => {
+    if (!scope.organizationId) return;
     q<{ geofences: Fence[] }>("attendanceMobile.geofences.list", scope).then((d) => setFence(d.geofences?.[0] ?? null)).catch(() => {});
     q<{ record: Rec | null }>("attendanceMobile.today", scope).then((d) => setRec(d.record)).catch(() => {});
     if (!navigator.geolocation) { setResult({ ok: false, text: "GPS غير متاح في هذا المتصفح" }); return; }
     navigator.geolocation.getCurrentPosition((p) => { setMyLat(p.coords.latitude); setMyLng(p.coords.longitude); }, () => setResult({ ok: false, text: "تعذر الحصول على موقع GPS — امنح إذن الموقع" }), { timeout: 8000 });
-  }, []);
+  }, [scope.organizationId, scope.branchId, scope.jurisdictionId]);
   const run = async (type: "check_in" | "check_out") => {
     if (myLat === null || myLng === null) { setResult({ ok: false, text: "انتظر تحديد موقع GPS أولاً" }); return; }
     try {

@@ -1,7 +1,7 @@
 import { useState } from "react";
+import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
 
-const S = { organizationId: 1, branchId: 1, jurisdictionId: 0 };
 
 const statusLabel: Record<string, string> = {
   draft: "مسودة",
@@ -14,6 +14,7 @@ const statusLabel: Record<string, string> = {
 };
 
 export default function QualityCenterPage() {
+  const S = useConfirmedScope() ?? NO_SCOPE;
   const [warehouseId, setWarehouseId] = useState(1);
   const [itemCode, setItemCode] = useState("PARA-500");
   const [batchNo, setBatchNo] = useState("B001");

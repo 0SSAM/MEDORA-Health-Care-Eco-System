@@ -79,3 +79,25 @@ export function hashAuditRecord(input: { previousHash?: string | null; eventType
 export function isLocked(lockedUntil: Date | null | undefined, now = new Date()) {
   return Boolean(lockedUntil && lockedUntil.getTime() > now.getTime());
 }
+
+/**
+ * Next credential state after a failed login. While an account is locked the
+ * state must not change: previously a single throwaway attempt during the
+ * lock window rewrote lockedUntil to null and silently unlocked the account.
+ */
+export function nextLoginFailureState(
+  credential: { failedAttempts: number; lockedUntil: Date | null | undefined },
+  now = new Date(),
+): { failedAttempts: number; lockedUntil: Date | null; shouldLock: boolean; changed: boolean } {
+  if (isLocked(credential.lockedUntil, now)) {
+    return { failedAttempts: credential.failedAttempts, lockedUntil: credential.lockedUntil ?? null, shouldLock: false, changed: false };
+  }
+  const nextAttempts = credential.failedAttempts + 1;
+  const shouldLock = nextAttempts >= INTERNAL_MAX_FAILED_ATTEMPTS;
+  return {
+    failedAttempts: shouldLock ? 0 : nextAttempts,
+    lockedUntil: shouldLock ? new Date(now.getTime() + INTERNAL_LOCKOUT_MS) : null,
+    shouldLock,
+    changed: true,
+  };
+}

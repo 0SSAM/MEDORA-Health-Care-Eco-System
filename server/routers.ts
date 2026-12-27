@@ -40,7 +40,7 @@ import { dispensingRouter } from "./routers/dispensing";
 import { icd11Router } from "./routers/icd11";
 import { syncRouter } from "./routers/sync";
 import { createPasswordResetToken, getInternalCredentialByUsername, getInternalScopeForUser, createInternalSession, recordAuthenticationEvent, resetInternalPasswordWithToken, revokeInternalSession, getUserById } from "./db";
-import { assertPasswordPolicy, createInternalSessionToken, INTERNAL_LOCKOUT_MS, INTERNAL_MAX_FAILED_ATTEMPTS, INTERNAL_SESSION_COOKIE, INTERNAL_SESSION_TTL_MS, isLocked, normalizeInternalUsername, verifyInternalPassword } from "./domain/internal-auth";
+import { assertPasswordPolicy, createInternalSessionToken, INTERNAL_LOCKOUT_MS, INTERNAL_MAX_FAILED_ATTEMPTS, INTERNAL_SESSION_COOKIE, INTERNAL_SESSION_TTL_MS, isLocked, nextLoginFailureState, normalizeInternalUsername, verifyInternalPassword } from "./domain/internal-auth";
 import { hashInternalPassword, hashAuditRecord } from "./domain/internal-auth";
 import { safeErrorLabel } from "./domain/safe-error";
 import { buildGovernmentIntegrationReadinessPacket } from "./domain/government-integration-readiness";
@@ -209,15 +209,16 @@ export const appRouter = router({
       const invalid = () => ({ success: false as const, message: "اسم المستخدم أو كلمة المرور غير صحيحة" });
       if (!credential || !credential.active || isLocked(credential.lockedUntil, now) || !verifyInternalPassword(input.password, credential.passwordHash)) {
         if (credential) {
-          const nextAttempts = credential.failedAttempts + 1;
-          const shouldLock = nextAttempts >= INTERNAL_MAX_FAILED_ATTEMPTS;
-          const db = await (await import("./db")).getDb();
-          if (db) {
-            const { internalCredentials } = await import("../drizzle/schema");
-            const { eq } = await import("drizzle-orm");
-            await db.update(internalCredentials).set({ failedAttempts: shouldLock ? 0 : nextAttempts, lockedUntil: shouldLock ? new Date(now.getTime() + INTERNAL_LOCKOUT_MS) : null }).where(eq(internalCredentials.id, credential.id));
+          const failureState = nextLoginFailureState(credential, now);
+          if (failureState.changed) {
+            const db = await (await import("./db")).getDb();
+            if (db) {
+              const { internalCredentials } = await import("../drizzle/schema");
+              const { eq } = await import("drizzle-orm");
+              await db.update(internalCredentials).set({ failedAttempts: failureState.failedAttempts, lockedUntil: failureState.lockedUntil }).where(eq(internalCredentials.id, credential.id));
+            }
           }
-          await recordLoginFailure({ username, userId: credential.userId, eventType: shouldLock ? "lockout" : "login_failure", source: "internal" });
+          await recordLoginFailure({ username, userId: credential.userId, eventType: failureState.shouldLock ? "lockout" : "login_failure", source: "internal" });
         } else {
           await recordLoginFailure({ username, eventType: "login_failure", source: "internal" });
         }
@@ -234,6 +235,14 @@ export const appRouter = router({
         return invalid();
       }
       const applicationRole = authenticatedUser.role;
+      if (credential.failedAttempts !== 0 || credential.lockedUntil) {
+        const db = await (await import("./db")).getDb();
+        if (db) {
+          const { internalCredentials } = await import("../drizzle/schema");
+          const { eq } = await import("drizzle-orm");
+          await db.update(internalCredentials).set({ failedAttempts: 0, lockedUntil: null }).where(eq(internalCredentials.id, credential.id));
+        }
+      }
       const token = createInternalSessionToken();
       await createInternalSession({ token, userId: credential.userId, ...scope, expiresAt: new Date(now.getTime() + INTERNAL_SESSION_TTL_MS) });
       await recordAuthenticationEvent({ username, userId: credential.userId, ...scope, eventType: "login_success", source: "internal" });
@@ -272,6 +281,8 @@ export const appRouter = router({
     internalLogout: publicProcedure.mutation(async ({ ctx }) => {
       const token = ctx.req.cookies?.[INTERNAL_SESSION_COOKIE];
       if (token) await revokeInternalSession(token);
+      const headerToken = ctx.req.headers["x-medora-internal-session"];
+      if (typeof headerToken === "string" && headerToken && headerToken !== token) await revokeInternalSession(headerToken);
       ctx.res.clearCookie(INTERNAL_SESSION_COOKIE, { httpOnly: true, sameSite: "lax", secure: isSecureRequest(ctx.req), path: "/" });
       return { success: true as const };
     }),

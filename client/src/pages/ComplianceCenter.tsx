@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { NO_SCOPE, useConfirmedScope } from "@/lib/useConfirmedScope";
 import { trpc } from "@/lib/trpc";
 import { armCaptureProtection } from "@/lib/captureProtection";
 
-const S = { organizationId: 1, branchId: 1, jurisdictionId: 0 };
 
 export default function ComplianceCenterPage() {
+  const S = useConfirmedScope() ?? NO_SCOPE;
   const [raw, setRaw] = useState("(01)06221234567890(17)281231(10)B123(21)S9F3");
   const [parsed, setParsed] = useState<any>(null);
   const [captureArmed, setCaptureArmed] = useState(false);
