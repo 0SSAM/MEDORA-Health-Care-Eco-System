@@ -134,3 +134,7 @@ android/capacitor-cordova-android-plugins/build/
 *.keystore
 *.jks
 medora-role-accounts.json
+
+# Screenshot capture scratch (visual/ evidence is kept)
+shots/*.cjs
+shots/*.mjs
