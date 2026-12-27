@@ -399,7 +399,7 @@ async function applyJurisdictionRepair(): Promise<void> {
   // where three tables are missing the jurisdictionId column after
   // migrations. Fail-closed repair, safe to re-run.
   const url = process.env.DATABASE_URL as string;
-  const conn = await createConnection({ uri: url, multipleStatements: true });
+  const conn = await createConnection({ uri: url, multipleStatements: false });
   try {
     const tables = ["branches", "customer_profiles", "call_tickets"] as const;
     const hasColumn = async (table: string) => {
@@ -468,6 +468,93 @@ export function isTiDbDatabaseUrl(url: string, env: NodeJS.ProcessEnv = process.
   }
 }
 
+
+/**
+ * Split a migration file into individual SQL statements.
+ *
+ * TiDB Cloud rejects multi-statement queries server-side (errno 8130,
+ * "multi-statement query is disabled") regardless of the client's
+ * multipleStatements flag, and several hand-written migrations contain
+ * multiple statements inside one `-->` statement-breakpoint block
+ * (0047, 0061, ...). The TiDB path must therefore execute statements
+ * one by one. This scanner is quote/comment aware: semicolons inside
+ * quoted strings/identifiers, line comments and block comments
+ * do not split, and backslash / doubled-quote escapes are
+ * honoured inside string literals.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let i = 0;
+  const push = () => {
+    const trimmed = current.trim();
+    // Drop chunks that are only comments/whitespace.
+    const withoutComments = trimmed
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*(--|#).*$/gm, "")
+      .trim();
+    if (withoutComments) statements.push(trimmed);
+    current = "";
+  };
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1] ?? "";
+    if (ch === "-" && next === "-" && /\s/.test(sql[i + 2] ?? " ")) {
+      const end = sql.indexOf("\n", i);
+      const stop = end === -1 ? sql.length : end;
+      current += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === "#") {
+      const end = sql.indexOf("\n", i);
+      const stop = end === -1 ? sql.length : end;
+      current += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      const stop = end === -1 ? sql.length : end + 2;
+      current += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === "\\" && ch !== "`") { j += 2; continue; }
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) { j += 2; continue; }
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      current += sql.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === ";") {
+      current += ch;
+      push();
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+  push();
+  return statements;
+}
+
+function isCreateTriggerStatement(statement: string): boolean {
+  const withoutLeadingComments = statement
+    .replace(/^(\s*(--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)\s*)+/, "")
+    .trimStart();
+  return /^CREATE\s+TRIGGER/i.test(withoutLeadingComments);
+}
+
 async function applyMigrationsTiDb(url: string): Promise<void> {
   const journal = JSON.parse(
     fs.readFileSync(path.join(ROOT, "drizzle", "meta", "_journal.json"), "utf8"),
@@ -482,14 +569,14 @@ async function applyMigrationsTiDb(url: string): Promise<void> {
     for (const entry of journal.entries) {
       if (applied.has(entry.tag)) continue;
       const sql = fs.readFileSync(path.join(ROOT, "drizzle", `${entry.tag}.sql`), "utf8");
-      for (const statement of sql.split("--> statement-breakpoint")) {
-        const trimmed = statement.trim();
-        if (!trimmed) continue;
-        if (/^CREATE\s+TRIGGER/i.test(trimmed)) {
+      // TiDB rejects multi-statement queries (errno 8130): execute one
+      // statement at a time even when a breakpoint block holds several.
+      for (const statement of splitSqlStatements(sql)) {
+        if (isCreateTriggerStatement(statement)) {
           warn(`TiDB: skipping unsupported CREATE TRIGGER in ${entry.tag}`);
           continue;
         }
-        await conn.query(trimmed);
+        await conn.query(statement);
       }
       await conn.query("INSERT INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
       log(`TiDB migration applied: ${entry.tag}`);
