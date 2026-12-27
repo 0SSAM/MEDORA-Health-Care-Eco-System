@@ -487,7 +487,11 @@ export function splitSqlStatements(sql: string): string[] {
   let current = "";
   let i = 0;
   const push = () => {
-    const trimmed = current.trim();
+    // Strip Drizzle breakpoint markers: `--> statement-breakpoint` is not
+    // valid SQL (TiDB errno 1064) and must never reach the server.
+    const trimmed = current
+      .replace(/^[ \t]*-->[ \t]*statement-breakpoint[ \t]*\r?$/gm, "")
+      .trim();
     // Drop chunks that are only comments/whitespace.
     const withoutComments = trimmed
       .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -499,6 +503,13 @@ export function splitSqlStatements(sql: string): string[] {
   while (i < sql.length) {
     const ch = sql[i];
     const next = sql[i + 1] ?? "";
+    // Drizzle breakpoint marker: a separator, never SQL. Skip the whole
+    // marker (quote handling below keeps marker-like string content safe).
+    if (sql.startsWith("--> statement-breakpoint", i)) {
+      const end = sql.indexOf("\n", i);
+      i = end === -1 ? sql.length : end;
+      continue;
+    }
     if (ch === "-" && next === "-" && /\s/.test(sql[i + 2] ?? " ")) {
       const end = sql.indexOf("\n", i);
       const stop = end === -1 ? sql.length : end;

@@ -63,6 +63,43 @@ describe("splitSqlStatements (TiDB errno 8130 regression)", () => {
     }
   });
 
+  it("strips Drizzle breakpoint markers (TiDB errno 1064 regression)", () => {
+    const sql = [
+      "CREATE TABLE `a` (`id` int AUTO_INCREMENT NOT NULL,",
+      "\tCONSTRAINT `a_id` PRIMARY KEY(`id`)",
+      ");",
+      "--> statement-breakpoint",
+      "CREATE TABLE `b` (`id` int AUTO_INCREMENT NOT NULL,",
+      "\tCONSTRAINT `b_id` PRIMARY KEY(`id`)",
+      ");",
+      "--> statement-breakpoint",
+      "ALTER TABLE `b` ADD `note` varchar(64) DEFAULT '--> statement-breakpoint';",
+      "--> statement-breakpoint",
+    ].join("\n");
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(3);
+    expect(statements[0]).toMatch(/^CREATE TABLE `a`/);
+    expect(statements[1]).toMatch(/^CREATE TABLE `b`/);
+    // Marker-like text inside a string literal is data, not a separator.
+    expect(statements[2]).toContain("'--> statement-breakpoint'");
+    for (const statement of statements.slice(0, 2)) {
+      expect(statement).not.toContain("statement-breakpoint");
+    }
+  });
+
+  it("no journal migration statement carries a breakpoint marker", () => {
+    const root = resolve(__dirname, "../..");
+    const journal = JSON.parse(
+      readFileSync(resolve(root, "drizzle/meta/_journal.json"), "utf8"),
+    ) as { entries: Array<{ tag: string }> };
+    for (const entry of journal.entries) {
+      const sql = readFileSync(resolve(root, "drizzle", `${entry.tag}.sql`), "utf8");
+      for (const statement of splitSqlStatements(sql)) {
+        expect(statement, entry.tag).not.toMatch(/^\s*-->\s*statement-breakpoint/m);
+      }
+    }
+  });
+
   it("quality migration yields its three CREATE TABLE statements", () => {
     const root = resolve(__dirname, "../..");
     const sql = readFileSync(resolve(root, "drizzle/0061_quality_management.sql"), "utf8");

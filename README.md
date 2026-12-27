@@ -1,5 +1,7 @@
 <p align="center"><img src="client/public/logo/medora-logo.svg" alt="MEDORA logo" width="140" height="140" /></p>
 
+# MEDORA Health Care Eco System
+
 <h1 align="center">MEDORA — منظومة الرعاية الصحية المتكاملة</h1>
 <p align="center"><b>MEDORA Health Care Eco System</b> · منصة تشغيل صحية ثنائية اللغة (عربي/إنجليزي) للصيدليات والعيادات</p>
 <p align="center">
@@ -10,7 +12,7 @@
 </p>
 <p align="center">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Node-blue" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-911%20passing-brightgreen" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-913%20passing-brightgreen" />
   <img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey" />
 </p>
 
@@ -108,6 +110,12 @@ Offline scope: [docs/offline-sync-design.md](docs/offline-sync-design.md).
 Integration roadmap: [docs/roadmap-integration-audit-2026-12-27.md](docs/roadmap-integration-audit-2026-12-27.md).
 
 ## Safety boundaries
+
+- Organization, branch, and jurisdiction are explicit parts of the access boundary.
+- Jurisdiction ID `0` is a valid legal scope and must not be treated as missing data.
+- The AI assistant is advisory-only and does not replace operator judgment, financial review, or clinical authority.
+- browser code is never claimed to prevent OS-level or physical capture absolutely.
+- No legal or regulatory certification is claimed unless independently verified outside this repository.
 
 Organization/branch/jurisdiction scoping is fail-closed; regulated flows
 (POS, prescriptions, billing, inventory mutation, clinical) require live
