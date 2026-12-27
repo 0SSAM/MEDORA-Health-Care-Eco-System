@@ -3,6 +3,7 @@
  * نمط Delivery.tsx: fetch مباشر لموجّه tRPC بدون خطافات داخلية، organizationId من local storage.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 
 type Layer = { id: number; layerCode: string; layerNameAr: string; layerNameEn: string; description?: string; sortOrder: number };
 type Checkpoint = { id: number; code: string; layerCode: string; titleAr: string; titleEn: string; category?: string; weight: number; passingCriteria?: string };
@@ -21,11 +22,11 @@ function orgId(): number {
 }
 
 async function call(path: string, body: unknown = null): Promise<any> {
-  const res = await fetch(`/api/trpc/${path}?batch=1`, {
+  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1`), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() },
     body: JSON.stringify({ "0": { json: body } }),
-    credentials: "same-origin",
+    credentials: "include",
   });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const data = await res.json();

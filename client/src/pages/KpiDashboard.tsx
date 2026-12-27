@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 const S = { wrap: { maxWidth: 1120, margin: "0 auto", padding: 24, background: "#f4f6f8", minHeight: "100vh", fontFamily: "Inter, 'Segoe UI', sans-serif" } as const, card: { background: "rgba(255,255,255,.92)", border: "1px solid #d9dee5", borderRadius: 18, padding: 18, boxShadow: "0 12px 30px rgba(20,30,45,.06)" } as const };
 function enc(v: unknown) { return encodeURIComponent(JSON.stringify(v)); }
-async function q<T = unknown>(path: string, input: unknown): Promise<T> { const res = await fetch(`/api/trpc/${path}?batch=1&input=${enc({ "0": { json: input ?? null } })}`, { credentials: "include" }); if (!res.ok) throw new Error(`HTTP ${res.status}`); const j = (await res.json()) as { "0"?: { result?: { data?: { json?: T } | T } } }; const d = j?.["0"]?.result?.data; return ((d && typeof d === "object" && "json" in (d as object)) ? (d as { json: T }).json : d) as T; }
+async function q<T = unknown>(path: string, input: unknown): Promise<T> { const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1&input=${enc({ "0": { json: input ?? null } })}`), { credentials: "include", headers: getInternalSessionHeaders() }); if (!res.ok) throw new Error(`HTTP ${res.status}`); const j = (await res.json()) as { "0"?: { result?: { data?: { json?: T } | T } } }; const d = j?.["0"]?.result?.data; return ((d && typeof d === "object" && "json" in (d as object)) ? (d as { json: T }).json : d) as T; }
 interface Scope { organizationId: number; branchId: number; jurisdictionId: number; }
 interface Kpi { code: string; nameAr: string; value: number; target: number; unit: string; achieved: boolean; achievedPct: number; }
 export default function KpiDashboard() {

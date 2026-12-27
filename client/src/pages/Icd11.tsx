@@ -3,17 +3,18 @@
  * عربية RTL، نمط Delivery.tsx (fetch مباشر لـ tRPC). مرجعية فقط.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 
 type Stats = { total: number; version: string | null; releaseDate: string | null; isStarter: boolean; available: boolean };
 type Row = { code: string; titleEn: string; titleAr: string | null; chapter: string | null; version: string | null; isStarter: number };
 type Chapter = { chapter: string | null; count: number };
 
 async function call(path: string, body: unknown = null): Promise<any> {
-  const res = await fetch(`/api/trpc/${path}?batch=1`, {
+  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1`), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() },
     body: JSON.stringify({ "0": { json: body } }),
-    credentials: "same-origin",
+    credentials: "include",
   });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const data = await res.json();

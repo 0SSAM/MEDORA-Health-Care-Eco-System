@@ -28,7 +28,9 @@ export async function createContext(
 
   if (!user) {
     const rawCookie = opts.req.headers.cookie ?? "";
+    const headerToken = opts.req.headers["x-medora-internal-session"];
     const internalToken =
+      (typeof headerToken === "string" ? headerToken : undefined) ??
       opts.req.cookies?.[INTERNAL_SESSION_COOKIE] ??
       rawCookie
         .split(";")

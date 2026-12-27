@@ -120,3 +120,17 @@ client/public/__manus__/version.json
 # MEDORA zero-setup embedded database runtime
 .medora-data/
 .medora-runtime/
+
+# Desktop / mobile packaging outputs
+release/
+*.apk
+*.aab
+*.AppImage
+android/local.properties
+android/app/build/
+android/build/
+android/.gradle/
+android/capacitor-cordova-android-plugins/build/
+*.keystore
+*.jks
+medora-role-accounts.json

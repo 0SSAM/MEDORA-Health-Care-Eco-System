@@ -5,6 +5,7 @@
  * وتقرأ organizationId من local storage (تُملأ عند الدخول في بقية التطبيق) مع افتراض 1.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 
 type Order = { id: number; customerName: string; customerPhone: string; addressText: string; feeEgp: number; status: string; driverName?: string; zoneName?: string; createdAt?: string };
 type Driver = { id: number; nameAr: string; phone: string; vehicleType: string; status: string; active: boolean };
@@ -25,11 +26,11 @@ function orgId(): number {
 }
 
 async function call(path: string, body: unknown = null): Promise<any> {
-  const res = await fetch(`/api/trpc/${path}?batch=1`, {
+  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1`), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() },
     body: JSON.stringify({ "0": { json: body } }),
-    credentials: "same-origin",
+    credentials: "include",
   });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const data = await res.json();

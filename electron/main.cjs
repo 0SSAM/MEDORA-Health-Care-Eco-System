@@ -80,11 +80,42 @@ function run(command, args, env = {}) {
   });
 }
 
+function bundledMariaDbAvailable() {
+  return fs.existsSync(executable("mariadbd.exe"));
+}
+
+function configuredServerUrl() {
+  if (process.env.MEDORA_SERVER_URL) return process.env.MEDORA_SERVER_URL.replace(/\/+$/, "");
+  try {
+    const configPath = path.join(app.getPath("userData"), "server.json");
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+      if (parsed.serverUrl) return String(parsed.serverUrl).replace(/\/+$/, "");
+    }
+  } catch {
+    // Ignore malformed local config and fall back to the embedded server.
+  }
+  return "";
+}
+
+function configureEmbeddedRuntime() {
+  // Packaged app files may live in a read-only install directory, so all
+  // writable runtime state (embedded MySQL data, secrets, downloads) goes
+  // under the per-user application data directory.
+  process.env.MEDORA_APP_ROOT = app.getAppPath();
+  process.env.MEDORA_DATA_DIR = path.join(runtimeRoot(), ".medora-data");
+  const accountsCandidates = [
+    process.env.MEDORA_ROLE_ACCOUNTS_FILE,
+    process.env.PORTABLE_EXECUTABLE_DIR && path.join(process.env.PORTABLE_EXECUTABLE_DIR, "medora-role-accounts.json"),
+    path.join(path.dirname(process.execPath), "medora-role-accounts.json"),
+    path.join(app.getPath("userData"), "medora-role-accounts.json"),
+  ].filter(Boolean);
+  const accountsFile = accountsCandidates.find(candidate => fs.existsSync(candidate));
+  if (accountsFile) process.env.MEDORA_ROLE_ACCOUNTS_FILE = accountsFile;
+}
+
 async function initializeDatabase() {
   fs.mkdirSync(runtimeRoot(), { recursive: true });
-  if (!fs.existsSync(executable("mariadbd.exe"))) {
-    throw new Error("Bundled MariaDB runtime is missing from the Windows package.");
-  }
 
   const password = dbPassword();
   if (!fs.existsSync(path.join(dbData(), "mysql"))) {
@@ -148,13 +179,14 @@ async function migrateDatabase() {
 async function startMedoraServer() {
   process.env.NODE_ENV = "production";
   process.env.PORT = String(APP_PORT);
-  process.env.JWT_SECRET ||= crypto.randomBytes(48).toString("hex");
+  // JWT/audit secrets are generated once and persisted by the server
+  // bootstrap under MEDORA_DATA_DIR; never rotate them per launch.
   process.env.MEDORA_DESKTOP_MODE = "1";
   await import(path.join(app.getAppPath(), "dist", "index.js"));
   await waitForPort(APP_PORT, "127.0.0.1", 30000);
 }
 
-async function createWindow() {
+async function createWindow(serverUrl = "") {
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -170,16 +202,29 @@ async function createWindow() {
     },
   });
   win.once("ready-to-show", () => win.show());
-  await win.loadURL(`http://127.0.0.1:${APP_PORT}/`);
+  await win.loadURL(serverUrl ? `${serverUrl}/` : `http://127.0.0.1:${APP_PORT}/`);
 }
 
 async function boot() {
   try {
-    await initializeDatabase();
-    await migrateDatabase();
-    // Fresh desktop databases receive the real system-manager account once.
-    // Existing installations are never reset: changing the password remains a normal account action.
-    await provisionDesktopAdmin(process.env.DATABASE_URL);
+    const serverUrl = configuredServerUrl();
+    if (serverUrl) {
+      // Remote-server mode: the desktop copy is a client of the deployed
+      // MEDORA server, exactly like the Android APK.
+      await createWindow(serverUrl);
+      return;
+    }
+    configureEmbeddedRuntime();
+    if (bundledMariaDbAvailable()) {
+      await initializeDatabase();
+      await migrateDatabase();
+      // Fresh desktop databases receive the real system-manager account once.
+      // Existing installations are never reset: changing the password remains a normal account action.
+      await provisionDesktopAdmin(process.env.DATABASE_URL);
+    }
+    // Without a bundled MariaDB the server bootstraps its embedded MySQL
+    // (downloaded once, cached under the user data directory), applies
+    // migrations, and seeds the admin/RBAC/role accounts itself.
     await startMedoraServer();
     await createWindow();
   } catch (error) {

@@ -19,6 +19,7 @@ import { backupHandler } from "../scheduled/backups";
 import { createSecurityMiddleware } from "./security";
 import { attachRequestCookies } from "./request-cookies";
 import { registerPublicReadinessRoute } from "./readiness";
+import { startBetterStackHeartbeat } from "./betterstack";
 import { scheduledCallbackRateLimitOptions } from "./scheduled-rate-limit";
 import { webhookRouter } from "../channels/webhooks";
 
@@ -137,6 +138,7 @@ async function startServer() {
 
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
+    startBetterStackHeartbeat();
   });
 }
 

@@ -35,9 +35,9 @@ class OAuthService {
       console.log("[OAuth] Initialized");
     }
     if (!ENV.oAuthServerUrl) {
-      console.error(
-        "[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable."
-      );
+      // Internal username/password authentication is the supported local and
+      // desktop mode; OAuth is optional and only needed for Manus sign-in.
+      console.log("[OAuth] not configured; internal authentication mode");
     }
   }
 

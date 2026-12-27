@@ -1,34 +1,41 @@
-appId: com.0ssam.medora
+appId: com.ossam.medora
 productName: MEDORA
 executableName: MEDORA
-artifactName: MEDORA-Windows10-${version}.${ext}
 directories:
   output: release
+# The server bundle (dist/index.js) loads production node_modules, drizzle
+# migrations, seed scripts, the drug catalog, and vendored Linux libraries at
+# runtime, so the app is shipped unpacked instead of inside an asar archive.
+asar: false
 files:
-  - "**/*"
-  - "!client/**"
-  - "!docs/**"
-  - "!tests/**"
-  - "!server/**/*.ts"
-  - "!shared/**/*.ts"
-extraResources:
-  - from: packaging/mariadb
-    to: mariadb
-asar: true
+  - dist/**
+  - drizzle/**
+  - scripts/**
+  - data/**
+  - vendor/**
+  - electron/**
+  - package.json
+  - node_modules/**
+  - "!node_modules/.cache/**"
 extraMetadata:
   main: electron/main.cjs
 win:
   target:
-    - nsis
     - portable
+    - nsis
   signAndEditExecutable: false
 nsis:
-  artifactName: MEDORA-Windows10-Installer-${version}.${ext}
+  artifactName: MEDORA-Windows-Installer-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
 portable:
-  artifactName: MEDORA-Windows10-Portable-${version}.${ext}
+  artifactName: MEDORA-Windows-Portable-${version}.${ext}
   requestExecutionLevel: user
+linux:
+  target:
+    - AppImage
+  category: Office
+  artifactName: MEDORA-Linux-${version}.${ext}

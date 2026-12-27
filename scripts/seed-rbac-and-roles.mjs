@@ -18,7 +18,7 @@ const db = await mysql.createConnection(
   process.env.DATABASE_URL || "mysql://medora:medora@127.0.0.1:3306/medora"
 );
 
-const MODULES = ["crm", "erp", "hr", "pos", "inventory", "pharmacy", "procurement", "insurance", "reports", "ai", "admin", "settings"];
+const MODULES = ["crm", "erp", "hr", "pos", "inventory", "pharmacy", "procurement", "insurance", "reports", "ai", "admin", "settings", "healthcare", "customer"];
 const ACTIONS = ["view", "create", "update", "delete", "approve", "export"];
 
 const PERMS = [];
@@ -59,6 +59,10 @@ const ROLES = [
   {
     code: "nurse", nameAr: "تمريض", nameEn: "Nurse",
     perms: ["healthcare.view", "healthcare.create"],
+  },
+  {
+    code: "compliance_officer", nameAr: "مسؤول امتثال", nameEn: "Compliance Officer",
+    perms: MODULES.flatMap((m) => [`${m}.view`]).concat(["reports.export", "admin.view", "settings.view"]),
   },
   {
     code: "auditor", nameAr: "مدقق", nameEn: "Auditor",
@@ -105,19 +109,17 @@ async function assignAdmins() {
   const col = (n) => { const c = cols.find((x) => x.Field.toLowerCase() === n.toLowerCase()); return c ? "`" + c.Field + "`" : null; };
   const orgCol = col("organizationId"), userCol = col("userId"), roleCol = col("organizationRole");
   if (!orgCol || !userCol || !roleCol) { console.log("[assign-admins] أعمدة غير مكتملة"); return; }
-  const roleVals = await q("SELECT DISTINCT " + roleCol + " AS rv FROM organization_memberships");
-  const adminVal = roleVals[0]?.rv;
-  if (!adminVal) { console.log("[assign-admins] لا أعضاء"); return; }
-  const rows = await q("SELECT " + orgCol + " orgId, " + userCol + " uid FROM organization_memberships WHERE " + roleCol + "=?", [adminVal]);
+  const rows = await q("SELECT " + orgCol + " orgId, " + userCol + " uid, " + roleCol + " orgRole FROM organization_memberships WHERE " + roleCol + " IN ('owner','org_admin')");
+  if (!rows.length) { console.log("[assign-admins] لا أعضاء بصلاحية مالك/مدير منشأة"); return; }
   let n = 0;
   for (const r of rows) {
-    const role = await q("SELECT id FROM rbac_roles WHERE organization_id=? AND code='org_admin'", [r.orgId]);
+    const role = await q("SELECT id FROM rbac_roles WHERE organization_id=? AND code=?", [r.orgId, r.orgRole === "owner" ? "super_admin" : "org_admin"]);
     if (role[0]) {
       await q("INSERT IGNORE INTO rbac_user_roles (organization_id,user_id,role_id) VALUES (?,?,?)", [r.orgId, r.uid, role[0].id]);
       n++;
     }
   }
-  console.log("[assign-admins]", n, "عبر", roleCol, "=", adminVal);
+  console.log("[assign-admins]", n, "owner/org_admin memberships");
 }
 
 await ensurePerms();

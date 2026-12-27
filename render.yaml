@@ -1,0 +1,41 @@
+# MEDORA on Render (free, no-card pilot stack).
+# Blueprint: Render Dashboard -> New -> Blueprint -> select this repo.
+# Database is TiDB Cloud Starter (Frankfurt); set DATABASE_URL in the
+# Render dashboard (sync: false = never committed). See
+# docs/deployment-render-tidb.md.
+services:
+  - type: web
+    name: medora
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render injects PORT; the app binds it. Do not set PORT manually.
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      # TiDB Cloud Starter connection string, TLS required, e.g.
+      # mysql://<prefix>.root:<password>@gateway01.eu-central-1.prod.aws.tidbcloud.com:4000/medora?ssl={"rejectUnauthorized":true}
+      - key: DATABASE_URL
+        sync: false
+      - key: MEDORA_DB_TIDB
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUDIT_SIGNING_KEY
+        generateValue: true
+      - key: MEDORA_ADMIN_USERNAME
+        value: admin
+      - key: MEDORA_ADMIN_PASSWORD
+        sync: false
+      # Set after first deploy to the service URL, e.g.
+      # https://medora.onrender.com (used for absolute links/CORS if needed).
+      - key: PUBLIC_BASE_URL
+        sync: false
+      # Optional Better Stack heartbeat (secret token in URL; dashboard only).
+      - key: BETTERSTACK_HEARTBEAT_URL
+        sync: false

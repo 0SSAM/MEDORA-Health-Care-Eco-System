@@ -52,10 +52,10 @@ function projectRoot(): string {
   return process.cwd();
 }
 
-const ROOT = projectRoot();
-const DATA_DIR = path.join(ROOT, RUNTIME_DIR_NAME);
+const ROOT = process.env.MEDORA_APP_ROOT || projectRoot();
+const DATA_DIR = process.env.MEDORA_DATA_DIR || path.join(ROOT, RUNTIME_DIR_NAME);
 const MYSQL_DATA_DIR = path.join(DATA_DIR, "mysql");
-const MYSQL_CACHE_DIR = path.join(ROOT, MYSQL_CACHE_DIR_NAME, "mysql");
+const MYSQL_CACHE_DIR = process.env.MEDORA_MYSQL_CACHE_DIR || path.join(path.dirname(DATA_DIR), MYSQL_CACHE_DIR_NAME, "mysql");
 const VENDOR_LIB_DIR = path.join(ROOT, "vendor", "libaio");
 
 export type EmbeddedDatabaseInfo = {
@@ -78,21 +78,30 @@ function warn(message: string) {
 // Runtime secret
 // ---------------------------------------------------------------------------
 
-function ensureJwtSecret(): void {
-  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32) return;
+function ensurePersistedSecret(envName: string, fileName: string): void {
+  if (process.env[envName] && process.env[envName]!.length >= 32) return;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const secretPath = path.join(DATA_DIR, "runtime-secret");
+  const secretPath = path.join(DATA_DIR, fileName);
   if (fs.existsSync(secretPath)) {
     const existing = fs.readFileSync(secretPath, "utf8").trim();
     if (existing.length >= 32) {
-      process.env.JWT_SECRET = existing;
+      process.env[envName] = existing;
       return;
     }
   }
   const secret = randomBytes(48).toString("hex");
   fs.writeFileSync(secretPath, secret, { mode: 0o600 });
-  process.env.JWT_SECRET = secret;
-  log("generated a stable local JWT secret (persisted to .medora-data/runtime-secret)");
+  process.env[envName] = secret;
+  log(`generated a stable local ${envName} (persisted to ${RUNTIME_DIR_NAME}/${fileName})`);
+}
+
+function ensureJwtSecret(): void {
+  ensurePersistedSecret("JWT_SECRET", "runtime-secret");
+  // Authentication audit records are signed with AUDIT_SIGNING_KEY and login
+  // fails closed without it, so zero-setup/desktop mode must provision a
+  // stable local key just like the JWT secret. Managed deployments that set
+  // AUDIT_SIGNING_KEY explicitly are untouched.
+  ensurePersistedSecret("AUDIT_SIGNING_KEY", "audit-signing-key");
 }
 
 // ---------------------------------------------------------------------------
@@ -103,7 +112,7 @@ function findHighestVersionDir(baseDir: string): string | null {
   if (!fs.existsSync(baseDir)) return null;
   const versions = fs
     .readdirSync(baseDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
     .map((entry) => entry.name)
     .filter((name) => /^\d+\.\d+\.\d+/.test(name))
     .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
@@ -294,6 +303,10 @@ async function pickPort(): Promise<number> {
 }
 
 async function startEmbeddedMysql(): Promise<number> {
+  // The vendored libaio/libnuma must be visible before mysql-memory-server
+  // test-launches a freshly downloaded mysqld, otherwise first boot fails
+  // on Linux systems without system libaio1 installed.
+  prepareLinuxLibraries();
   const mysqldPath = await resolveMysqldPath();
   if (!mysqldPath) {
     throw new Error(
@@ -311,7 +324,6 @@ async function startEmbeddedMysql(): Promise<number> {
     }
   }
 
-  prepareLinuxLibraries();
   await initializeDataDirectory(mysqldPath);
   fs.mkdirSync(path.join(DATA_DIR, "tmp"), { recursive: true });
 
@@ -416,7 +428,7 @@ function runSeedScript(script: string, args: string[] = []): boolean {
   }
   const result = spawnSync(process.execPath, [scriptPath, ...args], {
     cwd: ROOT,
-    env: process.env,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 10 * 60_000,
   });
@@ -429,24 +441,111 @@ function runSeedScript(script: string, args: string[] = []): boolean {
   return true;
 }
 
+function provisionRoleAccountsIfConfigured(): boolean {
+  const accountsFile = process.env.MEDORA_ROLE_ACCOUNTS_FILE;
+  if (!accountsFile || !fs.existsSync(accountsFile)) return true;
+  // Creates only missing accounts; existing passwords are never reset, so
+  // this is safe to run on every boot when an accounts file is supplied.
+  return runSeedScript("provision-role-accounts.mjs", ["--file", accountsFile]);
+}
+
+
+/**
+ * TiDB Cloud (MySQL-compatible) does not support CREATE TRIGGER, which
+ * migration 0059 uses for insurance-claim audit rows. In TiDB mode we apply
+ * the same migration files statement-by-statement, skipping trigger
+ * creation; the app works, only those DB-level audit rows are not generated.
+ * Applied migrations are tracked in `medora_migrations` so restarts and
+ * Render redeploys (ephemeral filesystem) stay idempotent.
+ */
+export function isTiDbDatabaseUrl(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.MEDORA_DB_TIDB === "1") return true;
+  try {
+    return new URL(url).hostname.endsWith(".tidbcloud.com");
+  } catch {
+    return false;
+  }
+}
+
+async function applyMigrationsTiDb(url: string): Promise<void> {
+  const journal = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "drizzle", "meta", "_journal.json"), "utf8"),
+  ) as { entries: Array<{ tag: string }> };
+  const conn = await createConnection({ uri: url, multipleStatements: false });
+  try {
+    await conn.query(
+      "CREATE TABLE IF NOT EXISTS `medora_migrations` (`tag` varchar(255) PRIMARY KEY, `appliedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+    );
+    const [rows] = await conn.query("SELECT `tag` FROM `medora_migrations`");
+    const applied = new Set((rows as Array<{ tag: string }>).map((r) => r.tag));
+    for (const entry of journal.entries) {
+      if (applied.has(entry.tag)) continue;
+      const sql = fs.readFileSync(path.join(ROOT, "drizzle", `${entry.tag}.sql`), "utf8");
+      for (const statement of sql.split("--> statement-breakpoint")) {
+        const trimmed = statement.trim();
+        if (!trimmed) continue;
+        if (/^CREATE\s+TRIGGER/i.test(trimmed)) {
+          warn(`TiDB: skipping unsupported CREATE TRIGGER in ${entry.tag}`);
+          continue;
+        }
+        await conn.query(trimmed);
+      }
+      await conn.query("INSERT INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
+      log(`TiDB migration applied: ${entry.tag}`);
+    }
+  } finally {
+    await conn.end();
+  }
+}
+
+async function databaseAlreadyProvisioned(url: string): Promise<boolean> {
+  const conn = await createConnection({ uri: url });
+  try {
+    const [rows] = await conn.query(
+      "SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'internal_credentials'",
+    );
+    if (Number((rows as Array<{ count: number }>)[0]?.count ?? 0) !== 1) return false;
+    const [creds] = await conn.query("SELECT COUNT(*) AS count FROM `internal_credentials`");
+    return Number((creds as Array<{ count: number }>)[0]?.count ?? 0) > 0;
+  } finally {
+    await conn.end();
+  }
+}
+
 async function bootstrapSchemaAndSeedData(): Promise<void> {
   const url = process.env.DATABASE_URL as string;
-  const drizzleDb = drizzle(url);
   log("applying database migrations…");
-  await migrate(drizzleDb, { migrationsFolder: path.join(ROOT, "drizzle") });
+  if (isTiDbDatabaseUrl(url)) {
+    await applyMigrationsTiDb(url);
+  } else {
+    await migrate(drizzle(url), { migrationsFolder: path.join(ROOT, "drizzle") });
+  }
   await applyJurisdictionRepair();
 
   const markerPath = path.join(DATA_DIR, BOOTSTRAP_MARKER);
-  if (fs.existsSync(markerPath)) return;
+  // The marker lives on local disk, which is ephemeral on hosts like Render.
+  // If the database already has credentials, it was provisioned before:
+  // never re-run first-boot seeding (it would reset the admin password).
+  if (fs.existsSync(markerPath) || (await databaseAlreadyProvisioned(url))) {
+    provisionRoleAccountsIfConfigured();
+    return;
+  }
 
   log("first boot: provisioning the administrative account and reference data…");
   process.env.MEDORA_ADMIN_USERNAME = process.env.MEDORA_ADMIN_USERNAME || "admin";
   process.env.MEDORA_ADMIN_PASSWORD = process.env.MEDORA_ADMIN_PASSWORD || "admin";
 
-  runSeedScript("provision-medora.mjs", process.env.MEDORA_SEED_DRUGS === "0" ? [] : ["--drugs", path.join(ROOT, "data", "egyptian-drugs.csv")]);
-  runSeedScript("seed-rbac-and-roles.mjs");
-  runSeedScript("seed-delivery-zones.mjs");
+  const provisioned = runSeedScript("provision-medora.mjs", process.env.MEDORA_SEED_DRUGS === "0" ? [] : ["--drugs", path.join(ROOT, "data", "egyptian-drugs.csv")]);
+  const rbacSeeded = runSeedScript("seed-rbac-and-roles.mjs");
+  const deliverySeeded = runSeedScript("seed-delivery-zones.mjs");
+  const accountsProvisioned = provisionRoleAccountsIfConfigured();
 
+  if (!(provisioned && rbacSeeded && deliverySeeded && accountsProvisioned)) {
+    // Do not mark bootstrap complete: the next boot must retry the failed
+    // seed steps instead of leaving a half-provisioned database behind.
+    warn("first-boot provisioning incomplete; will retry on next boot");
+    return;
+  }
   fs.writeFileSync(markerPath, new Date().toISOString(), "utf8");
   log("first-boot provisioning complete");
 }
@@ -457,14 +556,19 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
 
 /**
  * Prepare the runtime environment before any server code touches the
- * database. With `DATABASE_URL` configured this is a no-op beyond making sure
- * a `JWT_SECRET` exists. Otherwise it boots (or reuses) the embedded MySQL
- * server, migrates the schema, and seeds first-run data.
+ * database. With `DATABASE_URL` configured it applies migrations and
+ * first-run seeding against that external database (idempotent; set
+ * MEDORA_SKIP_BOOTSTRAP=1 to manage schema/seeding externally). Otherwise it
+ * boots (or reuses) the embedded MySQL server, migrates the schema, and
+ * seeds first-run data.
  */
 export async function prepareRuntimeEnvironment(): Promise<EmbeddedDatabaseInfo> {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   ensureJwtSecret();
   if (process.env.DATABASE_URL) {
+    if (process.env.MEDORA_SKIP_BOOTSTRAP !== "1") {
+      await bootstrapSchemaAndSeedData();
+    }
     return { mode: "external", port: null, dataDir: null };
   }
   const port = await startEmbeddedMysql();

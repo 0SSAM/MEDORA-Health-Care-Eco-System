@@ -59,6 +59,20 @@ function requestOrigin(req: Request): string | undefined {
   return `${protocol}://${host}`.toLowerCase();
 }
 
+const PACKAGED_CLIENT_ORIGINS = ["https://localhost", "http://localhost", "capacitor://localhost"];
+
+export function allowedCrossOrigin(origin: string | undefined): string | undefined {
+  if (!origin) return undefined;
+  const normalized = normalizedOrigin(origin);
+  if (!normalized) return undefined;
+  if (PACKAGED_CLIENT_ORIGINS.includes(normalized)) return normalized;
+  const configured = (process.env.MEDORA_CORS_ORIGINS ?? "")
+    .split(",")
+    .map(value => normalizedOrigin(value.trim()))
+    .filter(Boolean);
+  return configured.includes(normalized) ? normalized : undefined;
+}
+
 export function isTrustedMutationRequest(req: Request): SecurityDecision {
   const method = req.method.toUpperCase();
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) return { allowed: true };
@@ -73,7 +87,7 @@ export function isTrustedMutationRequest(req: Request): SecurityDecision {
 
   // Non-browser clients may omit both headers. Browser requests with an origin
   // or referer must match the current host before cookie-authenticated mutation.
-  if ((originHeader || refererHeader) && (!expected || supplied !== expected)) {
+  if ((originHeader || refererHeader) && supplied !== expected && !allowedCrossOrigin(originHeader)) {
     return { allowed: false, status: 403, reason: "request origin rejected" };
   }
   return { allowed: true };
@@ -142,6 +156,20 @@ export function createContentSecurityPolicy(analyticsEndpoint = process.env.VITE
 export function createSecurityMiddleware() {
   const buckets = new Map<string, Bucket>();
   return (req: Request, res: Response, next: NextFunction) => {
+    const crossOrigin = allowedCrossOrigin(firstHeader(req.headers.origin));
+    if (crossOrigin) {
+      res.set({
+        "Access-Control-Allow-Origin": crossOrigin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, x-medora-client, x-medora-internal-session",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        Vary: "Origin",
+      });
+      if (req.method.toUpperCase() === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+    }
     const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
     const path = req.path;
     const decision = isTrustedMutationRequest(req);
@@ -190,4 +218,4 @@ export function createSecurityMiddleware() {
   };
 }
 
-export const securityInternals = { normalizedOrigin, requestOrigin, clientKey, rateLimitFor, take, configuredHttpsOrigin, isTrustedMutationRequest };
+export const securityInternals = { normalizedOrigin, requestOrigin, clientKey, rateLimitFor, take, configuredHttpsOrigin, isTrustedMutationRequest, allowedCrossOrigin };

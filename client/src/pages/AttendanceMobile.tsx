@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
+import { apiUrl, getInternalSessionHeaders } from "@/lib/serverConfig";
 const S = { wrap: { maxWidth: 420, margin: "0 auto", padding: 16, background: "#f8fafc", minHeight: "100vh", fontFamily: "'Segoe UI', Tahoma, sans-serif" } as const, card: { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 16, marginBottom: 12 } as const, btn: { width: "100%", border: 0, borderRadius: 10, padding: "14px 0", fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 8 } as const };
 function enc(v: unknown) { return encodeURIComponent(JSON.stringify(v)); }
 async function q<T = unknown>(path: string, input: unknown): Promise<T> {
-  const res = await fetch(`/api/trpc/${path}?batch=1&input=${enc({ "0": { json: input ?? null } })}`, { credentials: "include" });
+  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1&input=${enc({ "0": { json: input ?? null } })}`), { credentials: "include", headers: getInternalSessionHeaders() });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const j = (await res.json()) as { "0"?: { result?: { data?: { json?: T } | T } } };
   const d = j?.["0"]?.result?.data;
   return ((d && typeof d === "object" && "json" in (d as object)) ? (d as { json: T }).json : d) as T;
 }
 async function m<T = unknown>(path: string, input: unknown): Promise<T> {
-  const res = await fetch(`/api/trpc/${path}?batch=1`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ "0": { json: input ?? null } }) });
+  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1`), { method: "POST", headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() }, credentials: "include", body: JSON.stringify({ "0": { json: input ?? null } }) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const j = (await res.json()) as { "0"?: { result?: { data?: { json?: T } | T } } };
   const d = j?.["0"]?.result?.data;

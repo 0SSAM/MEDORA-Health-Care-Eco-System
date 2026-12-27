@@ -12,6 +12,7 @@ import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useLocalization } from "@/contexts/LocalizationContext";
 import { MEDORA_LOGO_PRIMARY } from "@/lib/brand";
 import { resetIdentityBoundClientState } from "@/lib/identitySessionBoundary";
+import { getServerBaseUrl, isNativeApp, setServerBaseUrl, storeInternalSessionToken } from "@/lib/serverConfig";
 
 function Notice({ error, success }: { error?: string; success?: string }) {
   if (!error && !success) return null;
@@ -39,10 +40,13 @@ export default function Login() {
   const [recoveryError, setRecoveryError] = useState("");
   const [recoverySuccess, setRecoverySuccess] = useState("");
   const [primaryLogoUnavailable, setPrimaryLogoUnavailable] = useState(false);
+  const [serverUrl, setServerUrl] = useState(() => getServerBaseUrl());
+  const showServerField = isNativeApp() || Boolean(getServerBaseUrl());
 
   const internalLogin = trpc.auth.internalLogin.useMutation({
     onSuccess: async result => {
       if (!result.success) { setInternalError(result.message); return; }
+      if ("sessionToken" in result) storeInternalSessionToken(result.sessionToken);
       setInternalError("");
       // Employee account changes must never reuse the preceding user's cached
       // tenant-scoped records, errors, or short-lived authorization header.
@@ -70,6 +74,7 @@ export default function Login() {
     event.preventDefault(); setInternalError("");
     if (username.trim().length < 3) { setInternalError("أدخل اسم مستخدم صحيحاً لا يقل عن 3 أحرف."); return; }
     if (!password) { setInternalError("أدخل كلمة المرور للمتابعة."); return; }
+    if (showServerField && serverUrl.trim() && !setServerBaseUrl(serverUrl)) { setInternalError("أدخل عنوان سيرفر صحيحاً يبدأ بـ http:// أو https://"); return; }
     internalLogin.mutate({ username, password });
   };
   const submitRecovery = (event: FormEvent) => {
@@ -109,7 +114,7 @@ export default function Login() {
               <button type="button" onClick={() => { setRecoveryOpen(false); setRecoveryError(""); setRecoverySuccess(""); }} className="w-full text-sm text-slate-500 hover:text-slate-900">العودة إلى تسجيل الدخول</button>
             </form>
           </> : <>
-            <form className="mt-8 space-y-4" onSubmit={submitLogin} noValidate><div className="space-y-2"><Label htmlFor="internal-username">اسم المستخدم</Label><Input id="internal-username" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} placeholder="مثال: cashier.branch1" disabled={internalLogin.isPending} aria-invalid={Boolean(internalError)} /></div><div className="space-y-2"><Label htmlFor="internal-password">كلمة المرور</Label><Input id="internal-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={internalLogin.isPending} aria-invalid={Boolean(internalError)} /></div><Notice error={internalError} /><Button type="submit" disabled={internalLogin.isPending} className="h-12 w-full bg-[#0d1b2a] text-base hover:bg-[#16324a]">{internalLogin.isPending ? <><Loader2 className="ml-2 h-4 w-4 animate-spin" aria-hidden="true" /> جارٍ التحقق من البيانات…</> : <><UserRound className="ml-2 h-4 w-4" /> دخول الموظفين</>}</Button></form>
+            <form className="mt-8 space-y-4" onSubmit={submitLogin} noValidate>{showServerField && <div className="space-y-2"><Label htmlFor="medora-server-url">عنوان السيرفر</Label><Input id="medora-server-url" inputMode="url" autoComplete="url" value={serverUrl} onChange={e => setServerUrl(e.target.value)} placeholder="https://medora.example.com" dir="ltr" /></div>}<div className="space-y-2"><Label htmlFor="internal-username">اسم المستخدم</Label><Input id="internal-username" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} placeholder="مثال: cashier.branch1" disabled={internalLogin.isPending} aria-invalid={Boolean(internalError)} /></div><div className="space-y-2"><Label htmlFor="internal-password">كلمة المرور</Label><Input id="internal-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={internalLogin.isPending} aria-invalid={Boolean(internalError)} /></div><Notice error={internalError} /><Button type="submit" disabled={internalLogin.isPending} className="h-12 w-full bg-[#0d1b2a] text-base hover:bg-[#16324a]">{internalLogin.isPending ? <><Loader2 className="ml-2 h-4 w-4 animate-spin" aria-hidden="true" /> جارٍ التحقق من البيانات…</> : <><UserRound className="ml-2 h-4 w-4" /> دخول الموظفين</>}</Button></form>
             <button type="button" onClick={() => { setRecoveryOpen(true); setRecoveryError(""); setRecoverySuccess(""); }} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-cyan-800 hover:text-cyan-950"><KeyRound className="h-4 w-4" /> نسيت كلمة المرور؟</button>
             <div className="my-7 flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-200" /><span>أو حساب الإدارة</span><span className="h-px flex-1 bg-slate-200" /></div><Button type="button" variant="outline" onClick={() => startLogin()} className="h-12 w-full border-cyan-200 bg-white text-cyan-900 hover:bg-cyan-50">المتابعة إلى دخول الإدارة الآمن</Button>
           </>}

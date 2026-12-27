@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, like, or } from "drizzle-orm";
+import { and, asc, count, eq, isNull, like, or } from "drizzle-orm";
 import { z } from "zod";
-import { branchJurisdictions, branchUsers, branches, internalCredentials, organizationMemberships, organizations, users } from "../../drizzle/schema";
+import { branchJurisdictions, branchUsers, branches, internalCredentials, internalSessions, organizationMemberships, organizations, users } from "../../drizzle/schema";
 import { getDb, recordAuthenticationEvent } from "../db";
 import { protectedProcedure, router } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
@@ -183,7 +183,7 @@ export const organizationsRouter = router({
       if (branchMembership) await tx.update(branchUsers).set({ active: input.active ? 1 : 0 }).where(eq(branchUsers.id, branchMembership.id));
       else await tx.insert(branchUsers).values({ userId: input.userId, branchId: input.branchId, active: input.active ? 1 : 0 });
       await tx.update(internalCredentials).set({ active: input.active ? 1 : 0 }).where(eq(internalCredentials.userId, input.userId));
-      if (!input.active) await tx.update(require("../../drizzle/schema").internalSessions).set({ revokedAt: new Date() }).where(and(eq(require("../../drizzle/schema").internalSessions.userId, input.userId), require("drizzle-orm").isNull(require("../../drizzle/schema").internalSessions.revokedAt)));
+      if (!input.active) await tx.update(internalSessions).set({ revokedAt: new Date() }).where(and(eq(internalSessions.userId, input.userId), isNull(internalSessions.revokedAt)));
     });
     await recordAuthenticationEvent({ userId: input.userId, username: credential.username, organizationId: input.organizationId, branchId: input.branchId, jurisdictionId: input.jurisdictionId, eventType: input.active ? "cache_refreshed" : "session_revoked", source: "internal" });
     return { updated: true };
@@ -195,7 +195,7 @@ export const organizationsRouter = router({
     const row = (await db.select({ username: internalCredentials.username }).from(internalCredentials).innerJoin(organizationMemberships, and(eq(organizationMemberships.userId, internalCredentials.userId), eq(organizationMemberships.organizationId, input.organizationId), eq(organizationMemberships.active, 1))).where(eq(internalCredentials.userId, input.userId)).limit(1))[0];
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Employee account not found in this organization" });
     await db.update(internalCredentials).set({ passwordHash: hashInternalPassword(input.password), failedAttempts: 0, lockedUntil: null, active: 1 }).where(eq(internalCredentials.userId, input.userId));
-    await db.update(require("../../drizzle/schema").internalSessions).set({ revokedAt: new Date() }).where(and(eq(require("../../drizzle/schema").internalSessions.userId, input.userId), require("drizzle-orm").isNull(require("../../drizzle/schema").internalSessions.revokedAt)));
+    await db.update(internalSessions).set({ revokedAt: new Date() }).where(and(eq(internalSessions.userId, input.userId), isNull(internalSessions.revokedAt)));
     await recordAuthenticationEvent({ userId: input.userId, username: row.username, organizationId: input.organizationId, eventType: "password_reset_completed", source: "internal" });
     return { reset: true };
   }),

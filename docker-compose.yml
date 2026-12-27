@@ -1,3 +1,8 @@
+# MEDORA production stack: app server + MariaDB.
+# Copy .env.example to .env and set strong values before first boot:
+#   MARIADB_PASSWORD, MARIADB_ROOT_PASSWORD, JWT_SECRET, AUDIT_SIGNING_KEY,
+#   MEDORA_ADMIN_PASSWORD. The app applies migrations and first-run seeding
+#   (admin account, RBAC roles, drug catalog) automatically on boot.
 services:
   db:
     image: mariadb:10.11
@@ -5,8 +10,8 @@ services:
     environment:
       MARIADB_DATABASE: medora
       MARIADB_USER: medora
-      MARIADB_PASSWORD: medora
-      MARIADB_ROOT_PASSWORD: change-me-root
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?set MARIADB_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set MARIADB_ROOT_PASSWORD in .env}
     volumes:
       - medora_db:/var/lib/mysql
     healthcheck:
@@ -22,12 +27,43 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: mysql://medora:medora@db:3306/medora
+      DATABASE_URL: mysql://medora:${MARIADB_PASSWORD:?set MARIADB_PASSWORD in .env}@db:3306/medora
       PORT: 3000
       NODE_ENV: production
       VITE_APP_TITLE: MEDORA
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:?set AUDIT_SIGNING_KEY in .env}
+      MEDORA_ADMIN_USERNAME: ${MEDORA_ADMIN_USERNAME:-admin}
+      MEDORA_ADMIN_PASSWORD: ${MEDORA_ADMIN_PASSWORD:?set MEDORA_ADMIN_PASSWORD in .env}
+      MEDORA_CORS_ORIGINS: ${MEDORA_CORS_ORIGINS:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${MEDORA_PORT:-3000}:3000"
+    volumes:
+      - medora_app_data:/app/.medora-data
+
+  # TLS reverse proxy for public deployment (Oracle Cloud / any VPS).
+  # Enable with: MEDORA_DOMAIN=medora.example.com docker compose --profile tls up -d
+  # Only 80/443 are public; the app port stays bound to localhost and the
+  # database is never published.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["tls"]
+    depends_on:
+      - app
+    environment:
+      MEDORA_DOMAIN: ${MEDORA_DOMAIN:?set MEDORA_DOMAIN in .env for the tls profile}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 
 volumes:
   medora_db:
+  medora_app_data:
+  caddy_data:
+  caddy_config:

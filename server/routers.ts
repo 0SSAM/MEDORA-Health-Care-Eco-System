@@ -239,7 +239,8 @@ export const appRouter = router({
       await recordAuthenticationEvent({ username, userId: credential.userId, ...scope, eventType: "login_success", source: "internal" });
       ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
       ctx.res.cookie(INTERNAL_SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: isSecureRequest(ctx.req), maxAge: INTERNAL_SESSION_TTL_MS, path: "/" });
-      return { success: true as const, mode: "internal" as const, scope, role: applicationRole, organizationRole: scope.role };
+      const packagedClient = ["mobile", "android", "desktop"].includes(String(ctx.req.headers["x-medora-client"] ?? ""));
+      return { success: true as const, mode: "internal" as const, scope, role: applicationRole, organizationRole: scope.role, ...(packagedClient ? { sessionToken: token } : {}) };
       } catch (error) {
         console.error("[Auth] internal login unavailable:", safeErrorLabel(error));
         return { success: false as const, message: "تعذر التحقق من البيانات حالياً. تأكد من الاتصال وحاول مرة أخرى." };

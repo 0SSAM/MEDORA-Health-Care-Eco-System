@@ -9,6 +9,7 @@ import { startLogin } from "./const";
 import "./index.css";
 import "./medora-enterprise.css";
 import { getSessionAuthHeader } from "./lib/sessionAuth";
+import { apiUrl, getInternalSessionHeaders, getServerBaseUrl, isNativeApp } from "./lib/serverConfig";
 import { installSafeGlobalDiagnostics, recordSafeUiDiagnostic } from "./lib/safeDiagnostics";
 
 installSafeGlobalDiagnostics();
@@ -23,7 +24,7 @@ if (window.location.hostname.endsWith(".workers.dev")) {
   void caches?.keys().then(keys => {
     for (const key of keys) void caches.delete(key);
   });
-} else if ("serviceWorker" in navigator && window.isSecureContext) {
+} else if (!isNativeApp() && "serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, { once: true });
@@ -81,17 +82,26 @@ queryClient.getMutationCache().subscribe(event => {
 const trpcClient = trpc.createClient({
   links: [
     httpBatchLink({
-      url: "/api/trpc",
+      url: apiUrl("/api/trpc"),
       transformer: superjson,
       headers() {
         // Preview auto-login fallback: when the browser blocks iframe cookies
         // (Safari ITP / private browsing / WebView), forward the mirrored token.
         // The short-lived module cache avoids repeated sessionStorage reads while
         // preserving the regular OAuth cookie flow and server-side precedence.
-        return getSessionAuthHeader();
+        return { ...getSessionAuthHeader(), ...getInternalSessionHeaders() };
       },
       fetch(input, init) {
-        return globalThis.fetch(input, {
+        // Resolve the server address at request time so changing it on the
+        // login screen (packaged APK/desktop clients) takes effect without
+        // rebuilding the tRPC client.
+        const base = getServerBaseUrl();
+        let target: RequestInfo | URL = input;
+        if (base && typeof input === "string") {
+          const url = new URL(input, window.location.origin);
+          target = `${base}${url.pathname}${url.search}`;
+        }
+        return globalThis.fetch(target, {
           ...(init ?? {}),
           credentials: "include",
         });

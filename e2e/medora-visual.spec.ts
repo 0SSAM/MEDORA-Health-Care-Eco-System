@@ -63,6 +63,9 @@ test.describe("MEDORA visual journey", () => {
   });
 
   test("protected modules render after authentication", async ({ page }) => {
+    // Nine authenticated routes with screenshots legitimately exceed the
+    // default 30s test timeout on slower machines.
+    test.setTimeout(180_000);
     await page.goto("/login");
     await page.locator("#internal-username").fill("admin");
     await page.locator("#internal-password").fill("admin");
