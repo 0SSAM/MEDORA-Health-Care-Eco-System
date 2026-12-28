@@ -41,7 +41,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Dependency security audit
-        run: pnpm audit --audit-level=critical --json
+        run: for i in 1 2 3; do pnpm audit --audit-level=critical --json && break || { [ $i -eq 3 ] && exit 1; sleep 20; }; done
       - name: Typecheck
         run: pnpm check
       - name: Build
