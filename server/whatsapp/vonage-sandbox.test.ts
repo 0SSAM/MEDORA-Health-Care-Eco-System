@@ -205,7 +205,8 @@ describe("vonage sandbox sender (mocked fetch, no real send)", () => {
       json: async () => ({ title: "not joined", detail: "test-api-secret 201001234567" }),
     })) as unknown as typeof fetch;
     const err = await sendTextMessage(config, { to: "201001234567", body: "مرحبًا" }, rejected).catch((e) => e);
-    expect(err.message).toBe("vonage-whatsapp-api-422");
+    expect(err.message).toBe("vonage-whatsapp-api-422-not-joined");
+    expect(err.message).not.toContain("201001234567");
     expect(err.message).not.toContain("test-api-secret");
 
     const network = vi.fn(async () => {

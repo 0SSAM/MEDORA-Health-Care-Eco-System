@@ -198,12 +198,19 @@ async function postVonageSandboxText(
     message_uuid?: string;
     messages?: Array<{ id?: string }>;
     id?: string;
+    type?: string;
+    title?: string;
+    code?: string | number;
+    error?: { code?: string | number; title?: string; type?: string };
   };
   if (!res.ok) {
-    // Sanitized: HTTP status only, never credentials or the response body
-    // (which can echo the recipient/text). E.g. 401 = bad key/secret,
-    // 422 = recipient has not joined the sandbox / outside the 24h window.
-    throw new Error(`vonage-whatsapp-api-${res.status}`);
+    // Sanitized detail: only Vonage's machine-readable type/code/title,
+    // slugified and stripped of long digit runs (phone numbers), capped.
+    // Never detail/free text, credentials, recipient, or message body.
+    const raw = String(data.code ?? data.error?.code ?? data.type ?? data.error?.type ?? data.title ?? data.error?.title ?? "");
+    const tail = raw.split("/").filter(Boolean).pop() ?? "";
+    const slug = tail.replace(/\d{7,}/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+    throw new Error(`vonage-whatsapp-api-${res.status}${slug ? `-${slug}` : ""}`);
   }
   return { platformMessageId: data.message_uuid ?? data.messages?.[0]?.id ?? data.id ?? null };
 }
