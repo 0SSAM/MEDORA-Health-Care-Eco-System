@@ -995,6 +995,7 @@ export const erpRouter = router({
         await db.update(cashierShifts).set({ status: closeStatus === "approved" ? "closed" : "pending_review", closedAt: new Date(), closedByUserId: ctx.user.id, closingAmount: input.countedCash.toFixed(2), expectedAmount: expected.toFixed(2), varianceAmount: variance.toFixed(2), closingNote: input.note }).where(eq(cashierShifts.id, shift.id));
         return { shiftId: shift.id, status: closeStatus, expectedCash: expected, varianceCash: variance };
       }),
+    pendingClosures: protectedProcedure.input(z.object({ branchId: z.number().int().positive() })).query(async ({ ctx, input }) => { const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); if (!["admin", "manager"].includes(ctx.user.role)) throw new TRPCError({ code: "FORBIDDEN", message: "Manager approval required" }); await assertUserBranchAccess(db, ctx.user.id, ctx.user.role, input.branchId); return db.select().from(cashierShifts).where(and(eq(cashierShifts.branchId, input.branchId), eq(cashierShifts.status, "pending_review"))).orderBy(desc(cashierShifts.closedAt)).limit(100); }),
     approveClosure: protectedProcedure
       .input(z.object({ shiftId: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
@@ -1028,6 +1029,7 @@ export const erpRouter = router({
         const amount = Number(item.unitPrice) * input.quantity; const result = await db.insert(salesReturns).values({ organizationId: sale.organizationId, branchId: sale.branchId, jurisdictionId: sale.jurisdictionId, originalSaleId: sale.id, originalSaleItemId: item.id, quantity: input.quantity.toFixed(3), reasonCode: input.reasonCode, disposition: input.disposition, status: "preview", amount: amount.toFixed(2), taxAmount: "0", notes: input.notes, createdByUserId: ctx.user.id });
         return { returnId: Number(result[0].insertId), status: "preview" as const, amount };
       }),
+    pending: protectedProcedure.input(z.object({ branchId: z.number().int().positive() })).query(async ({ ctx, input }) => { const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); if (!["admin", "manager"].includes(ctx.user.role)) throw new TRPCError({ code: "FORBIDDEN", message: "Manager approval required" }); await assertUserBranchAccess(db, ctx.user.id, ctx.user.role, input.branchId); return db.select().from(salesReturns).where(and(eq(salesReturns.branchId, input.branchId), eq(salesReturns.status, "preview"))).orderBy(desc(salesReturns.createdAt)).limit(100); }),
     approve: protectedProcedure
       .input(z.object({ returnId: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
