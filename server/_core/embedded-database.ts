@@ -24,7 +24,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { verifyInternalPassword } from "../domain/internal-auth";
-import { parseRoleAccountsJson, provisionRoleAccounts } from "./role-accounts-provisioning";
+import { applyPasswordResets, parsePasswordResetsJson, parseRoleAccountsJson, provisionRoleAccounts } from "./role-accounts-provisioning";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -443,6 +443,31 @@ function runSeedScript(script: string, args: string[] = []): boolean {
   return true;
 }
 
+async function applyPasswordResetsIfConfigured(): Promise<void> {
+  // One-time admin/superadmin password reset (see role-accounts-provisioning).
+  // Fail-soft and never logs passwords; operator deletes the env var after.
+  const raw = process.env.MEDORA_PASSWORD_RESET_JSON;
+  if (!raw || !raw.trim()) return;
+  const { resets, errors } = parsePasswordResetsJson(raw);
+  for (const error of errors) warn(error);
+  if (!resets.length) return;
+  try {
+    const conn = await createConnection({ uri: process.env.DATABASE_URL as string });
+    try {
+      await applyPasswordResets(
+        resets,
+        async (sql, params = []) => (await conn.query(sql, params as never[]))[0],
+        log,
+        warn,
+      );
+    } finally {
+      await conn.end();
+    }
+  } catch {
+    warn("password reset from MEDORA_PASSWORD_RESET_JSON failed to connect; continuing boot");
+  }
+}
+
 async function provisionRoleAccountsIfConfigured(): Promise<boolean> {
   // Creates only missing accounts; existing passwords are never reset, so
   // this is safe to run on every boot. Two configuration routes:
@@ -706,6 +731,7 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
   // never re-run first-boot seeding (it would reset the admin password).
   if (fs.existsSync(markerPath) || (await databaseAlreadyProvisioned(url))) {
     await provisionRoleAccountsIfConfigured();
+    await applyPasswordResetsIfConfigured();
     return;
   }
 
@@ -732,6 +758,7 @@ password: ${generated}
   const rbacSeeded = runSeedScript("seed-rbac-and-roles.mjs");
   const deliverySeeded = runSeedScript("seed-delivery-zones.mjs");
   const accountsProvisioned = await provisionRoleAccountsIfConfigured();
+  await applyPasswordResetsIfConfigured();
 
   if (!(provisioned && rbacSeeded && deliverySeeded && accountsProvisioned)) {
     // Do not mark bootstrap complete: the next boot must retry the failed

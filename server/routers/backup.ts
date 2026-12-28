@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { parseCookie } from "../_core/cookies";
+import { ENV } from "../_core/env";
 import { protectedProcedure, router } from "../_core/trpc";
 import { createHeartbeatJob } from "../_core/heartbeat";
 import { COOKIE_NAME } from "@shared/const";
@@ -163,14 +164,31 @@ export const backupRouter = router({
   }),
   createPolicy: protectedProcedure.input(z.object({ ...scopeInput.shape, name: z.string().trim().min(3).max(160), destinationType: z.enum(["online", "offline_export"]), cronExpression: backupCronSchema, retentionDays: z.number().int().min(1).max(3650).default(30), encryptionMode: z.enum(["platform_managed", "customer_key_required"]).default("platform_managed") })).mutation(async ({ ctx, input }) => {
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
-    const result = await db.insert(backupPolicies).values({ organizationId: input.organizationId, branchId: input.branchId ?? null, name: input.name, destinationType: input.destinationType, cronExpression: input.cronExpression, retentionDays: input.retentionDays, encryptionMode: input.encryptionMode, createdByUserId: ctx.user.id });
-    const policyId = Number(result[0].insertId);
+    // Idempotent retry: an identical active policy in this scope is returned
+    // instead of inserting a duplicate (double-click / retry after timeout).
+    const existingPolicies = await db.select().from(backupPolicies).where(and(eq(backupPolicies.organizationId, input.organizationId), eq(backupPolicies.destinationType, input.destinationType), eq(backupPolicies.cronExpression, input.cronExpression), eq(backupPolicies.active, 1)));
+    const duplicate = existingPolicies.find(policy => (policy.branchId ?? null) === (input.branchId ?? null) && policy.name === input.name);
+    if (duplicate) return { policyId: duplicate.id, taskUid: duplicate.scheduleCronTaskUid ?? null, nextExecutionAt: null, scheduler: duplicate.scheduleCronTaskUid ? ("heartbeat" as const) : ("in-process" as const) };
+    let policyId: number;
+    try {
+      const result = await db.insert(backupPolicies).values({ organizationId: input.organizationId, branchId: input.branchId ?? null, name: input.name, destinationType: input.destinationType, cronExpression: input.cronExpression, retentionDays: input.retentionDays, encryptionMode: input.encryptionMode, createdByUserId: ctx.user.id });
+      policyId = Number(result[0].insertId);
+    } catch (error) {
+      // Surface a safe diagnostic code (driver errno/code only, never bound
+      // parameters) so the UI/log shows WHY creation failed instead of a
+      // generic scope/cron message that sent debugging in the wrong direction.
+      const driver = error as { code?: unknown; errno?: unknown };
+      const code = typeof driver.code === "string" ? driver.code : typeof driver.errno === "number" ? String(driver.errno) : "unknown";
+      console.log(`[medora-backup] policy create failed: backup-policy-create-failed:${code}`);
+      throw new Error(`backup-policy-create-failed:${code}`);
+    }
     // The Manus Forge heartbeat does not exist on Render: registration is
     // best-effort and the in-process scheduler is the real mechanism there.
     // A heartbeat failure must not orphan or fail the policy.
     let taskUid: string | null = null;
     let nextExecutionAt: string | null = null;
     try {
+      if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new Error("heartbeat-not-configured");
       const sessionToken = parseCookie(ctx.req.headers.cookie ?? "")[COOKIE_NAME] ?? "";
       const job = await createHeartbeatJob({ name: `medora-backup-${policyId}`, cron: input.cronExpression, path: "/api/scheduled/backup", payload: { policyId }, description: `MEDORA backup policy ${policyId}` }, sessionToken);
       taskUid = job.taskUid;

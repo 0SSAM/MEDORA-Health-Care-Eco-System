@@ -126,3 +126,24 @@ flag/approval from the owner, in this order:
 4. Create the daily Online policy, press **Run now**, confirm a verified
    run with size + record count.
 5. Run the restore drill on it and record the result.
+
+## Default policy + admin password reset (2026-12-28 fix)
+
+- If encryption + storage are configured but **zero active policies** exist,
+  the scheduler now creates the recommended daily Online policy automatically
+  for the first organization/branch (opt out: `MEDORA_BACKUP_DEFAULT_POLICY=off`).
+  It then appears in the Backups UI for **Run now** / restore drill, and the
+  catch-up run fires after ~10 minutes awake if never attempted. Policy
+  creation from the UI is idempotent and now surfaces a safe driver error
+  code (`backup-policy-create-failed:<code>`) instead of a generic message.
+- Lost `admin`/`superadmin` passwords: set
+  `MEDORA_PASSWORD_RESET_JSON='{"resets":[{"username":"admin","password":"<new>"},{"username":"superadmin","password":"<new>"}]}'`
+  on the server, restart once (hash replaced, lockout cleared, sessions
+  revoked; only these two usernames are allowed, missing accounts are not
+  created), verify login, then **delete the env var**.
+
+إذا كان التشفير والتخزين مضبوطين ولا توجد أي سياسة نشطة، ينشئ المجدول سياسة
+Online اليومية تلقائيًا (للإيقاف: `MEDORA_BACKUP_DEFAULT_POLICY=off`)، وتظهر في
+واجهة النسخ للتشغيل الفوري وتجربة الاستعادة. ولإعادة تعيين كلمتي سر
+`admin`/`superadmin` فقط: اضبط `MEDORA_PASSWORD_RESET_JSON` على الخادم، أعد
+التشغيل مرة، تحقق من الدخول، ثم احذف المتغير.

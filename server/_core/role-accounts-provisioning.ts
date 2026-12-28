@@ -233,3 +233,122 @@ export async function provisionRoleAccounts(
   );
   return result;
 }
+
+/* ------------------------------------------------------------------ */
+/* One-time password reset for existing admin / superadmin accounts    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Why: MEDORA_ROLE_ACCOUNTS_JSON never resets existing passwords (by
+ * design), and the admin UI cannot reset the protected admin/superadmin
+ * accounts. When those passwords are lost/rejected, the operator sets
+ *
+ *   MEDORA_PASSWORD_RESET_JSON='{"resets":[
+ *     {"username":"admin","password":"<new secret>"},
+ *     {"username":"superadmin","password":"<new secret>"}]}'
+ *
+ * and restarts. On boot each listed credential gets the new scrypt hash,
+ * is re-activated, lockout state is cleared, and all of its sessions are
+ * revoked. The operator MUST delete the env var after the reset boot;
+ * while it stays set, every boot re-applies the same passwords.
+ *
+ * Safety rails:
+ *  - Allowlist only: "admin" and "superadmin". Any other username is
+ *    skipped with a warning, so this can never reset staff/patient logins.
+ *  - Missing accounts are NOT created here (provisioning owns creation).
+ *  - Passwords are never logged or echoed; only usernames are logged.
+ *  - Fail-soft: bad JSON / weak password skips that entry, boot continues.
+ */
+export const PASSWORD_RESET_ALLOWLIST = ["admin", "superadmin"] as const;
+
+export type PasswordReset = { username: string; password: string };
+
+export function parsePasswordResetsJson(raw: string | undefined | null): {
+  resets: PasswordReset[];
+  errors: string[];
+} {
+  if (!raw || !raw.trim()) return { resets: [], errors: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { resets: [], errors: ["MEDORA_PASSWORD_RESET_JSON is not valid JSON; password reset skipped"] };
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { resets?: unknown }).resets)
+      ? ((parsed as { resets: unknown[] }).resets)
+      : null;
+  if (!list) {
+    return {
+      resets: [],
+      errors: ['MEDORA_PASSWORD_RESET_JSON must be a JSON array or an object with a "resets" array; password reset skipped'],
+    };
+  }
+  const resets: PasswordReset[] = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of list) {
+    const record = (entry ?? {}) as Record<string, unknown>;
+    const label =
+      typeof record.username === "string" && record.username.trim()
+        ? record.username.trim().toLowerCase()
+        : "(missing username)";
+    try {
+      const username = normalizeInternalUsername(String(record.username ?? ""));
+      if (!(PASSWORD_RESET_ALLOWLIST as readonly string[]).includes(username)) {
+        throw new Error("username is not in the password-reset allowlist (admin, superadmin)");
+      }
+      if (seen.has(username)) throw new Error("duplicate username in MEDORA_PASSWORD_RESET_JSON");
+      seen.add(username);
+      assertPasswordPolicy(String(record.password ?? ""));
+      resets.push({ username, password: String(record.password) });
+    } catch (error) {
+      errors.push(`password reset for "${label}" skipped: ${error instanceof Error ? error.message : "invalid entry"}`);
+    }
+  }
+  return { resets, errors };
+}
+
+export async function applyPasswordResets(
+  resets: PasswordReset[],
+  query: RoleAccountQuery,
+  log: Logger = () => undefined,
+  warn: Logger = () => undefined,
+): Promise<{ reset: string[]; failed: string[] }> {
+  const result: { reset: string[]; failed: string[] } = { reset: [], failed: [] };
+  for (const reset of resets) {
+    try {
+      const rows = (await query(
+        "SELECT id, userId FROM internal_credentials WHERE username = ? LIMIT 1",
+        [reset.username],
+      )) as Array<Record<string, unknown>>;
+      const credential = Array.isArray(rows) && rows.length ? rows[0] : null;
+      if (!credential) {
+        warn(`password reset for "${reset.username}" skipped: account does not exist (not created here)`);
+        result.failed.push(reset.username);
+        continue;
+      }
+      await query(
+        "UPDATE internal_credentials SET passwordHash = ?, active = 1, failedAttempts = 0, lockedUntil = NULL, passwordChangedAt = NOW() WHERE id = ?",
+        [hashInternalPassword(reset.password), Number(credential.id)],
+      );
+      await query(
+        "UPDATE internal_sessions SET revokedAt = NOW() WHERE userId = ? AND revokedAt IS NULL",
+        [Number(credential.userId)],
+      ).catch(() => undefined);
+      result.reset.push(reset.username);
+    } catch {
+      // Generic on purpose: driver errors can echo bound parameters.
+      warn(`password reset for "${reset.username}" failed; continuing boot`);
+      result.failed.push(reset.username);
+    }
+  }
+  if (resets.length) {
+    log(
+      `password resets from MEDORA_PASSWORD_RESET_JSON: reset=[${result.reset.join(", ") || "-"}] ` +
+        `failed=[${result.failed.join(", ") || "-"}] — delete MEDORA_PASSWORD_RESET_JSON now that the reset boot is done`,
+    );
+  }
+  return result;
+}

@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   auditLogs,
+  backupPolicies,
   backupRuns,
+  branches,
   healthcarePatients,
   organizations,
+  users,
   products,
 } from "../drizzle/schema";
 import {
@@ -16,6 +19,7 @@ import {
   cronMatches,
   decidePolicyRun,
   decryptBackupEnvelope,
+  ensureDefaultBackupPolicy,
   encryptBackupPayload,
   executeBackupRun,
   exportCoreTables,
@@ -360,5 +364,30 @@ describe("execute + restore drill (local private storage)", () => {
     expect(pruned).toBe(1);
     await expect(readFile(join(dir, "old.medora-backup"))).rejects.toThrow();
     await expect(readFile(join(dir, "new.medora-backup"), "utf8")).resolves.toBe("new");
+  });
+});
+
+
+describe("ensureDefaultBackupPolicy", () => {
+  it("creates the daily Online policy only when none is active", async () => {
+    const rows = new Map<unknown, Record<string, unknown>[]>([
+      [backupPolicies, []],
+      [organizations, [{ id: 1 }]],
+      [branches, [{ id: 1 }]],
+      [users, [{ id: 5 }]],
+    ]);
+    const db = fakeDb(rows);
+    const created = await ensureDefaultBackupPolicy(db, {});
+    expect(created).toMatchObject({ organizationId: 1, branchId: 1, destinationType: "online", cronExpression: "0 0 2 * * *", createdByUserId: 5 });
+    expect(db.inserted).toHaveLength(1);
+    expect(db.inserted[0].table).toBe(backupPolicies);
+  });
+
+  it("is a no-op when a policy exists or opt-out is set", async () => {
+    const rows = new Map<unknown, Record<string, unknown>[]>([[backupPolicies, [{ id: 9 }]]]);
+    const db = fakeDb(rows);
+    expect(await ensureDefaultBackupPolicy(db, {})).toBeNull();
+    expect(await ensureDefaultBackupPolicy(db, { MEDORA_BACKUP_DEFAULT_POLICY: "off" })).toBeNull();
+    expect(db.inserted).toHaveLength(0);
   });
 });

@@ -30,7 +30,7 @@ export default function BackupManagementWorkspace({ organizationId, branchId }: 
   const [destinationType, setDestinationType] = useState<"online" | "offline_export">("online");
   const [retentionDays, setRetentionDays] = useState(30);
   const [message, setMessage] = useState("");
-  const createPolicy = trpc.backup.createPolicy.useMutation({ onSuccess: () => { setMessage(copy.created); void utils.backup.listPolicies.invalidate(); }, onError: () => setMessage(copy.createFailed) });
+  const createPolicy = trpc.backup.createPolicy.useMutation({ onSuccess: () => { setMessage(copy.created); void utils.backup.listPolicies.invalidate(); }, onError: error => setMessage(`${copy.createFailed} (${error.message})`) });
   const runNow = trpc.backup.runNow.useMutation({ onSuccess: () => { setMessage(copy.completed); void utils.backup.listRuns.invalidate(); void utils.backup.status.invalidate(); }, onError: () => { setMessage(copy.runFailed); void utils.backup.listRuns.invalidate(); void utils.backup.status.invalidate(); } });
   const restoreDrill = trpc.backup.restoreDrill.useMutation({ onSuccess: () => setMessage(copy.drillDone), onError: () => setMessage(copy.drillFailed) });
   const offlineExport = trpc.backup.requestOfflineExportUrl.useMutation({ onError: () => setMessage(copy.exportFailed) });

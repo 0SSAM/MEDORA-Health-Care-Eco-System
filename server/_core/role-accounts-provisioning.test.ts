@@ -149,3 +149,62 @@ describe("provisionRoleAccounts", () => {
     expect(warnings.join(" ")).not.toContain(PASSWORD);
   });
 });
+
+import { applyPasswordResets, parsePasswordResetsJson } from "./role-accounts-provisioning";
+import { verifyInternalPassword } from "../domain/internal-auth";
+
+describe("one-time admin/superadmin password reset", () => {
+  it("parses only allowlisted usernames and never echoes passwords", () => {
+    const parsed = parsePasswordResetsJson(
+      JSON.stringify({
+        resets: [
+          { username: "Admin", password: PASSWORD },
+          { username: "superadmin", password: PASSWORD },
+          { username: "doctor", password: PASSWORD },
+          { username: "admin", password: PASSWORD },
+        ],
+      }),
+    );
+    expect(parsed.resets.map(r => r.username)).toEqual(["admin", "superadmin"]);
+    expect(parsed.errors).toHaveLength(2);
+    expect(parsed.errors.join(" ")).not.toContain(PASSWORD);
+    expect(parsePasswordResetsJson(undefined)).toEqual({ resets: [], errors: [] });
+    expect(parsePasswordResetsJson("{broken").resets).toEqual([]);
+  });
+
+  it("rejects weak passwords", () => {
+    const parsed = parsePasswordResetsJson(JSON.stringify([{ username: "admin", password: "short" }]));
+    expect(parsed.resets).toEqual([]);
+    expect(parsed.errors).toHaveLength(1);
+  });
+
+  it("resets hash, clears lockout, revokes sessions; missing account not created", async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const query: RoleAccountQuery = async (sql, params = []) => {
+      calls.push({ sql, params });
+      if (sql.includes("FROM internal_credentials")) {
+        return params[0] === "admin" ? [{ id: 3, userId: 9 }] : [];
+      }
+      return { insertId: 0 };
+    };
+    const logs: string[] = [];
+    const result = await applyPasswordResets(
+      [
+        { username: "admin", password: PASSWORD },
+        { username: "superadmin", password: PASSWORD },
+      ],
+      query,
+      m => logs.push(m),
+      m => logs.push(m),
+    );
+    expect(result.reset).toEqual(["admin"]);
+    expect(result.failed).toEqual(["superadmin"]);
+    const update = calls.find(c => c.sql.startsWith("UPDATE internal_credentials"));
+    expect(update?.sql).toContain("failedAttempts = 0");
+    expect(update?.sql).toContain("lockedUntil = NULL");
+    expect(verifyInternalPassword(PASSWORD, String(update?.params[0]))).toBe(true);
+    expect(calls.some(c => c.sql.startsWith("UPDATE internal_sessions"))).toBe(true);
+    expect(calls.some(c => c.sql.startsWith("INSERT"))).toBe(false);
+    expect(logs.join(" ")).not.toContain(PASSWORD);
+  });
+});

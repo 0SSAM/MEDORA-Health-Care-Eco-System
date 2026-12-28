@@ -50,6 +50,7 @@ import {
   purchaseOrders,
   sales,
   suppliers,
+  users,
 } from "../../drizzle/schema";
 import { hashAuditRecord } from "../domain/internal-auth";
 import { storageDelete, storageGetSignedUrl, storagePut } from "../storage";
@@ -780,7 +781,7 @@ export function decidePolicyRun(input: {
     };
   }
   const createdAt = input.policy.createdAt ? new Date(input.policy.createdAt) : null;
-  const policyOldEnough = !createdAt || input.now.getTime() - createdAt.getTime() > 60 * 60 * 1000;
+  const policyOldEnough = !createdAt || input.now.getTime() - createdAt.getTime() > 10 * 60 * 1000;
   const lastAttempt = input.lastAttemptAt?.getTime() ?? null;
   const stale = lastAttempt === null || input.now.getTime() - lastAttempt > 24 * 60 * 60 * 1000;
   if (policyOldEnough && stale) {
@@ -793,6 +794,61 @@ export function decidePolicyRun(input: {
 export function backupSchedulerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = (env.MEDORA_BACKUP_SCHEDULER ?? "").trim().toLowerCase();
   return raw !== "off" && raw !== "false" && raw !== "0";
+}
+
+/**
+ * Default-policy bootstrap: once encryption + storage are configured but no
+ * active policy exists (the live failure mode: status showed ready, yet
+ * policy creation from the UI kept failing and zero policies existed, so no
+ * backup could ever run), create the recommended daily Online policy for
+ * the first organization/branch, authored by the first platform admin.
+ * Idempotent (only when zero active policies), opt out with
+ * MEDORA_BACKUP_DEFAULT_POLICY=off. Returns the created policy row or null.
+ */
+export async function ensureDefaultBackupPolicy(
+  db: any,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<Record<string, unknown> | null> {
+  if ((env.MEDORA_BACKUP_DEFAULT_POLICY ?? "").trim().toLowerCase() === "off") return null;
+  const existing = await db
+    .select({ id: backupPolicies.id })
+    .from(backupPolicies)
+    .where(eq(backupPolicies.active, 1))
+    .limit(1);
+  if (existing.length) return null;
+  const orgs = await db.select({ id: organizations.id }).from(organizations).orderBy(asc(organizations.id)).limit(1);
+  if (!orgs.length) return null;
+  const organizationId = Number(orgs[0].id);
+  const branchRows = await db
+    .select({ id: branches.id })
+    .from(branches)
+    .where(and(eq(branches.organizationId, organizationId), eq(branches.active, 1)))
+    .orderBy(asc(branches.id))
+    .limit(1);
+  const branchId = branchRows.length ? Number(branchRows[0].id) : null;
+  const admins = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.role, "admin"))
+    .orderBy(asc(users.id))
+    .limit(1);
+  if (!admins.length) return null;
+  const values = {
+    organizationId,
+    branchId,
+    name: "MEDORA daily backup — Online",
+    destinationType: "online" as const,
+    cronExpression: "0 0 2 * * *",
+    retentionDays: 30,
+    encryptionMode: "platform_managed" as const,
+    createdByUserId: Number(admins[0].id),
+  };
+  const result = await db.insert(backupPolicies).values(values);
+  const policyId = Number(result[0].insertId);
+  console.log(
+    `[medora-backup] default daily Online policy ${policyId} created for organization ${organizationId} branch ${branchId ?? "all"} (encryption+storage configured, no active policy existed)`
+  );
+  return { id: policyId, ...values, active: 1, createdAt: new Date() };
 }
 
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
@@ -831,6 +887,12 @@ export function startBackupScheduler(
       }
       const db = await getDb();
       if (!db) return;
+      await ensureDefaultBackupPolicy(db, env).catch((error: unknown) => {
+        console.log(
+          `[medora-backup] default policy bootstrap failed: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`
+        );
+        return null;
+      });
       const policies = await db
         .select()
         .from(backupPolicies)
