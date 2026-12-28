@@ -1,0 +1,13 @@
+{
+	"appId": "com.ossam.medora",
+	"appName": "MEDORA",
+	"webDir": "dist/public",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true
+	},
+	"android": {
+		"allowMixedContent": true
+	},
+	"packageClassList": []
+}
