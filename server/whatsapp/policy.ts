@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 
 /** Sending backend selected by WHATSAPP_PROVIDER (unset = Meta, legacy). */
-export type WhatsAppProvider = "meta" | "vonage_sandbox" | "unknown";
+export type WhatsAppProvider = "meta" | "vonage_sandbox" | "360dialog_sandbox" | "unknown";
 
 export interface WhatsAppConfig {
   provider: WhatsAppProvider;
@@ -30,6 +30,8 @@ export interface WhatsAppConfig {
   vonageFrom: string;
   /** Optional sandbox base/full URL override; empty = Vonage default. */
   vonageSandboxUrl: string;
+  // 360dialog WhatsApp Sandbox (key tied to the tester's own number)
+  d360ApiKey: string;
   reminderOffsetsHours: number[];
   defaultOrganizationId: number;
 }
@@ -38,6 +40,7 @@ function readProvider(raw: string | undefined): WhatsAppProvider {
   const value = (raw ?? "").trim().toLowerCase();
   if (!value || value === "meta" || value === "meta_cloud" || value === "cloud") return "meta";
   if (value === "vonage_sandbox" || value === "vonage") return "vonage_sandbox";
+  if (value === "360dialog_sandbox" || value === "360dialog") return "360dialog_sandbox";
   return "unknown";
 }
 
@@ -59,6 +62,7 @@ export function readWhatsAppConfig(env: NodeJS.ProcessEnv = process.env): WhatsA
     // Sender is a shared sandbox number; keep digits only (strip +/spaces).
     vonageFrom: (env.VONAGE_WHATSAPP_SANDBOX_FROM ?? "").replace(/\D/g, ""),
     vonageSandboxUrl: env.VONAGE_WHATSAPP_SANDBOX_URL?.trim() ?? "",
+    d360ApiKey: env.D360_API_KEY?.trim() ?? "",
     reminderOffsetsHours: offsets.length ? [...new Set(offsets)].sort((a, b) => b - a) : [24, 2],
     defaultOrganizationId: Number(env.MEDORA_DEFAULT_ORG_ID ?? 1) || 1,
   };
@@ -100,6 +104,27 @@ export function whatsappConfigStatus(config: WhatsAppConfig): WhatsAppConfigStat
       templatesSupported: false,
       limitations: [
         "sandbox-joined-recipients-only",
+        "sandbox-24h-window-plain-text",
+        "sandbox-no-approved-templates",
+        "sandbox-shared-sender-number",
+        "sandbox-no-inbound-webhook",
+      ],
+    };
+  }
+  if (config.provider === "360dialog_sandbox") {
+    const missing: string[] = [];
+    if (!config.d360ApiKey) missing.push("D360_API_KEY");
+    const sendingReady = missing.length === 0;
+    return {
+      ...base,
+      configured: sendingReady,
+      sendingReady,
+      webhookReady: false,
+      missing,
+      sandbox: true,
+      templatesSupported: false,
+      limitations: [
+        "sandbox-own-number-only",
         "sandbox-24h-window-plain-text",
         "sandbox-no-approved-templates",
         "sandbox-shared-sender-number",

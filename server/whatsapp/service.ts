@@ -376,7 +376,12 @@ export async function processOutbox(
         branchId: msg.branchId,
         // Provider in the action name keeps the audit trail honest about
         // which backend (Meta vs Vonage sandbox) actually sent the message.
-        action: config.provider === "vonage_sandbox" ? "whatsapp_message_sent_vonage_sandbox" : "whatsapp_message_sent",
+        action:
+          config.provider === "vonage_sandbox"
+            ? "whatsapp_message_sent_vonage_sandbox"
+            : config.provider === "360dialog_sandbox"
+              ? "whatsapp_message_sent_360dialog_sandbox"
+              : "whatsapp_message_sent",
         entityId: String(msg.id),
       });
     } catch (err) {

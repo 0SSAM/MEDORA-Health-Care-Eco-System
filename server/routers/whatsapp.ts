@@ -238,6 +238,8 @@ export const whatsappRouter = router({
             message:
               config.provider === "vonage_sandbox"
                 ? "Vonage Sandbox غير مهيأ بعد. أكمل متغيرات VONAGE في Render أولاً (راجع دليل الإعداد)."
+                : config.provider === "360dialog_sandbox"
+                  ? "360dialog Sandbox غير مهيأ بعد. أكمل D360_API_KEY في Render أولاً (راجع دليل الإعداد)."
                 : "واتساب غير مهيأ بعد. أكمل إعداد Meta والمتغيرات في Render أولاً (راجع دليل الإعداد).",
           });
         }

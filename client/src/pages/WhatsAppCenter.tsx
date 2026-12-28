@@ -89,11 +89,11 @@ export default function WhatsAppCenterPage() {
           ) : configured && sandbox ? (
             <div className="mt-2 space-y-2 text-sm text-amber-200">
               <p>
-                وضع الاختبار مفعّل: الإرسال عبر <span dir="ltr">Vonage WhatsApp Sandbox</span> من رقم تجريبي مشترك —
+                وضع الاختبار مفعّل: الإرسال عبر <span dir="ltr">{provider === "360dialog_sandbox" ? "360dialog WhatsApp Sandbox" : "Vonage WhatsApp Sandbox"}</span> من رقم تجريبي مشترك —
                 ليس رقم المنشأة، وليس إرسالًا إنتاجيًا للمرضى. التذكيرات قبل الموعد بـ{status.data?.reminderOffsetsHours.join(" و")} ساعة.
               </p>
               <ul className="list-inside list-disc space-y-1 text-slate-300">
-                <li>تصل الرسائل فقط لأرقام انضمت للـSandbox (أرسلت كود الانضمام لرقم Vonage التجريبي) وخلال 24 ساعة من آخر رسالة منها؛ غير ذلك تُرفض وتظهر كفشل في الطابور.</li>
+                <li>تصل الرسائل فقط لرقم الاختبار المرتبط بمفتاح الـSandbox وخلال 24 ساعة من آخر رسالة منها؛ غير ذلك تُرفض وتظهر كفشل في الطابور.</li>
                 <li>لا توجد قوالب معتمدة في الـSandbox: تُرسل نصوص القوالب العربية كنص عادي.</li>
                 <li>ردود واتساب (ومنها «إلغاء») لا تصل إلى النظام في هذا الوضع؛ إلغاء الاشتراك يتم من هذه الصفحة.</li>
                 <li>موافقة المريض المسجلة هنا ما زالت شرطًا قبل أي إرسال، وممنوع أي تفاصيل طبية كالمعتاد.</li>
@@ -105,9 +105,9 @@ export default function WhatsAppCenterPage() {
             <div className="mt-2 space-y-2 text-sm text-amber-200">
               <p>
                 {provider === "unknown"
-                  ? "قيمة WHATSAPP_PROVIDER غير معروفة — الإرسال متوقف تمامًا حتى تصحيحها (meta أو vonage_sandbox)."
+                  ? "قيمة WHATSAPP_PROVIDER غير معروفة — الإرسال متوقف تمامًا حتى تصحيحها (meta أو vonage_sandbox أو 360dialog_sandbox)."
                   : sandbox
-                    ? "Vonage Sandbox غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد."
+                    ? "الـSandbox غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد."
                     : "واتساب غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد."}
               </p>
               <p className="text-slate-400">المتغيرات الناقصة في إعدادات الخادم (Render):</p>
@@ -163,7 +163,7 @@ export default function WhatsAppCenterPage() {
                 إرسال رسالة اختبار
               </button>
               {!sendingReady && <p className="text-xs text-slate-500">رسالة الاختبار متاحة بعد اكتمال إعداد مزوّد واتساب والمتغيرات.</p>}
-              {sendingReady && sandbox && <p className="text-xs text-amber-300">قبل الاختبار: انضم برقمك إلى Vonage Sandbox (أرسل كود الانضمام من حساب Vonage إلى الرقم التجريبي)، وإلا ستُرفض الرسالة.</p>}
+              {sendingReady && sandbox && <p className="text-xs text-amber-300">قبل الاختبار: تأكد أن رقمك هو رقم الاختبار المرتبط بمفتاح الـSandbox، وإلا ستُرفض الرسالة.</p>}
               <button type="button" disabled={!enabled || runReminders.isPending}
                 onClick={() => runReminders.mutate(S)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold disabled:opacity-50">

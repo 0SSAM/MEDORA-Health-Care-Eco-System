@@ -228,6 +228,65 @@ function vonageSandboxSender(config: WhatsAppConfig, fetchImpl: FetchLike): What
   };
 }
 
+// --- 360dialog WhatsApp Sandbox ------------------------------------------------
+
+export const D360_SANDBOX_URL = "https://waba-sandbox.360dialog.io/v1/messages";
+
+async function postD360SandboxText(
+  config: WhatsAppConfig,
+  input: { to: string; text: string },
+  fetchImpl: FetchLike,
+): Promise<SendResult> {
+  if (!config.d360ApiKey) throw new WhatsAppNotConfiguredError();
+  if (!input.text.trim()) throw new Error("whatsapp-empty-message");
+  if (containsClinicalDetail(input.text)) throw new Error("clinical-detail-not-allowed-on-whatsapp");
+  let res: Response;
+  try {
+    res = await fetchImpl(D360_SANDBOX_URL, {
+      method: "POST",
+      headers: {
+        "D360-API-KEY": config.d360ApiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: input.to,
+        type: "text",
+        text: { body: input.text, preview_url: false },
+      }),
+    });
+  } catch {
+    throw new Error("d360-whatsapp-network-error");
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    messages?: Array<{ id?: string }>;
+    error?: { code?: string | number; title?: string; type?: string };
+    code?: string | number;
+    title?: string;
+    type?: string;
+  };
+  if (!res.ok) {
+    const raw = String(data.code ?? data.error?.code ?? data.type ?? data.error?.type ?? data.title ?? data.error?.title ?? "");
+    const tail = raw.split("/").filter(Boolean).pop() ?? "";
+    const slug = tail.replace(/\d{7,}/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+    throw new Error(`d360-whatsapp-api-${res.status}${slug ? `-${slug}` : ""}`);
+  }
+  return { platformMessageId: data.messages?.[0]?.id ?? null };
+}
+
+function d360SandboxSender(config: WhatsAppConfig, fetchImpl: FetchLike): WhatsAppSender {
+  return {
+    provider: "360dialog_sandbox",
+    sendTemplate: async (input) => {
+      if (!input.renderedText?.trim()) throw new Error("d360-sandbox-template-text-required");
+      return postD360SandboxText(config, { to: input.to, text: input.renderedText }, fetchImpl);
+    },
+    sendText: (input) => postD360SandboxText(config, { to: input.to, text: input.body }, fetchImpl),
+  };
+}
+
 // --- provider selection ---------------------------------------------------------
 
 /**
@@ -237,6 +296,7 @@ function vonageSandboxSender(config: WhatsAppConfig, fetchImpl: FetchLike): What
  */
 export function createWhatsAppSender(config: WhatsAppConfig, fetchImpl: FetchLike = fetch): WhatsAppSender {
   if (config.provider === "vonage_sandbox") return vonageSandboxSender(config, fetchImpl);
+  if (config.provider === "360dialog_sandbox") return d360SandboxSender(config, fetchImpl);
   if (config.provider === "meta") return metaSender(config, fetchImpl);
   const fail = async (): Promise<SendResult> => {
     throw new WhatsAppNotConfiguredError();
