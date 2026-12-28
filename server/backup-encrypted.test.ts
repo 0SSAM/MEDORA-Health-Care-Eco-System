@@ -19,6 +19,7 @@ import {
   cronMatches,
   decidePolicyRun,
   decryptBackupEnvelope,
+  backupRunErrorCode,
   ensureDefaultBackupPolicy,
   encryptBackupPayload,
   executeBackupRun,
@@ -378,7 +379,7 @@ describe("ensureDefaultBackupPolicy", () => {
     ]);
     const db = fakeDb(rows);
     const created = await ensureDefaultBackupPolicy(db, {});
-    expect(created).toMatchObject({ organizationId: 1, branchId: 1, destinationType: "online", cronExpression: "0 0 2 * * *", createdByUserId: 5 });
+    expect(created).toMatchObject({ organizationId: 1, branchId: null, destinationType: "online", cronExpression: "0 0 2 * * *", createdByUserId: 5 });
     expect(db.inserted).toHaveLength(1);
     expect(db.inserted[0].table).toBe(backupPolicies);
   });
@@ -389,5 +390,17 @@ describe("ensureDefaultBackupPolicy", () => {
     expect(await ensureDefaultBackupPolicy(db, {})).toBeNull();
     expect(await ensureDefaultBackupPolicy(db, { MEDORA_BACKUP_DEFAULT_POLICY: "off" })).toBeNull();
     expect(db.inserted).toHaveLength(0);
+  });
+});
+
+
+describe("backupRunErrorCode", () => {
+  it("prefers AWS-style name/code and appends HTTP status, bounded and safe", () => {
+    const aws = Object.assign(new Error("UnknownError"), { name: "InvalidAccessKeyId", $metadata: { httpStatusCode: 403 } });
+    expect(backupRunErrorCode(aws)).toBe("InvalidAccessKeyId:403");
+    expect(backupRunErrorCode(Object.assign(new Error("x"), { code: "ER_ACCESS_DENIED_ERROR" }))).toBe("ER_ACCESS_DENIED_ERROR");
+    expect(backupRunErrorCode(new Error("backup-encryption-key-missing"))).toBe("backup-encryption-key-missing");
+    expect(backupRunErrorCode("weird secret value with spaces")).toBe("weird");
+    expect(backupRunErrorCode(null)).toBe("backup-failed");
   });
 });

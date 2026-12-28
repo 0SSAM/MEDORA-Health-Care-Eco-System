@@ -126,11 +126,15 @@ async function loadRunForAdmin(ctx: { user: { id: number; role: string } }, runI
 export const backupRouter = router({
   listPolicies: protectedProcedure.input(scopeInput).query(async ({ ctx, input }) => {
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
-    return db.select().from(backupPolicies).where(and(eq(backupPolicies.organizationId, input.organizationId), input.branchId ? eq(backupPolicies.branchId, input.branchId) : undefined)).orderBy(desc(backupPolicies.createdAt));
+    // Org-wide visibility: backup admins (assertScope) see every policy of the
+    // organization, including org-wide (branchId=null) and other-branch ones.
+    // Exact-branch filtering hid policies whenever the UI branch scope
+    // confirmed after load (Policies 0 on reload).
+    return db.select().from(backupPolicies).where(eq(backupPolicies.organizationId, input.organizationId)).orderBy(desc(backupPolicies.createdAt));
   }),
   listRuns: protectedProcedure.input(scopeInput).query(async ({ ctx, input }) => {
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
-    return db.select().from(backupRuns).where(and(eq(backupRuns.organizationId, input.organizationId), input.branchId ? eq(backupRuns.branchId, input.branchId) : undefined)).orderBy(desc(backupRuns.createdAt)).limit(100);
+    return db.select().from(backupRuns).where(eq(backupRuns.organizationId, input.organizationId)).orderBy(desc(backupRuns.createdAt)).limit(100);
   }),
   /**
    * Honest activation status for the admin UI: whether encryption and
@@ -141,7 +145,7 @@ export const backupRouter = router({
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
     const encryption = backupEncryptionStatus();
     const storageMode = backupStorageMode();
-    const runs = await db.select().from(backupRuns).where(and(eq(backupRuns.organizationId, input.organizationId), input.branchId ? eq(backupRuns.branchId, input.branchId) : undefined)).orderBy(desc(backupRuns.id)).limit(50);
+    const runs = await db.select().from(backupRuns).where(eq(backupRuns.organizationId, input.organizationId)).orderBy(desc(backupRuns.id)).limit(50);
     const lastRun = runs[0] ?? null;
     const lastSuccess = runs.find(run => run.status === "verified" && run.manifestKey) ?? null;
     let lastSuccessSizeBytes: number | null = null;

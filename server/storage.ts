@@ -39,17 +39,26 @@ function s3Configured(): boolean {
 
 let cachedClient: S3Client | null = null;
 
-function getS3Client(): S3Client {
-  if (!cachedClient) {
-    cachedClient = new S3Client({
+export function s3ClientConfig() {
+  return {
       region: process.env.S3_REGION || "auto",
       endpoint: process.env.S3_ENDPOINT,
       forcePathStyle: true,
+      // Supabase Storage's S3-compatible endpoint rejects the AWS SDK's
+      // default CRC32 integrity checksums on PutObject; only send/validate
+      // checksums when required (safe on real S3 too).
+      requestChecksumCalculation: "WHEN_REQUIRED" as const,
+      responseChecksumValidation: "WHEN_REQUIRED" as const,
       credentials: {
         accessKeyId: process.env.S3_ACCESS_KEY_ID as string,
         secretAccessKey: process.env.S3_SECRET_ACCESS_KEY as string,
       },
-    });
+  };
+}
+
+function getS3Client(): S3Client {
+  if (!cachedClient) {
+    cachedClient = new S3Client(s3ClientConfig());
   }
   return cachedClient;
 }
@@ -135,4 +144,4 @@ export async function storageDelete(key: string): Promise<void> {
   );
 }
 
-export const storageInternals = { isSafeKey, s3Configured };
+export const storageInternals = { isSafeKey, s3Configured, s3ClientConfig };

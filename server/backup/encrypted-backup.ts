@@ -535,6 +535,31 @@ export async function pruneExpiredBackups(
   return pruned;
 }
 
+/**
+ * Safe diagnostic code for a failed run: AWS SDK errors carry the useful
+ * code in name/code (message is often generic), driver errors in code/errno.
+ * Only a bounded [A-Za-z0-9_.:-] token is kept — never messages with bound
+ * parameters, credentials, or row data.
+ */
+export function backupRunErrorCode(error: unknown): string {
+  const e = (typeof error === "string" ? { message: error } : error ?? {}) as { name?: unknown; code?: unknown; errno?: unknown; message?: unknown; $metadata?: { httpStatusCode?: unknown } };
+  const candidates = [
+    typeof e.code === "string" ? e.code : null,
+    typeof e.name === "string" && e.name !== "Error" ? e.name : null,
+    typeof e.errno === "number" ? String(e.errno) : null,
+    typeof e.message === "string" ? e.message : null,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const token = candidate.trim().split(/\s+/)[0]?.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80);
+    if (token) {
+      const status = e.$metadata?.httpStatusCode;
+      return typeof status === "number" ? `${token}:${status}`.slice(0, 80) : token;
+    }
+  }
+  return "backup-failed";
+}
+
 export async function executeBackupRun(
   db: any,
   policy: BackupPolicyRow,
@@ -629,7 +654,8 @@ export async function executeBackupRun(
       duplicate: false as const,
     };
   } catch (error) {
-    const code = error instanceof Error ? error.message.slice(0, 80) : "backup-failed";
+    const code = backupRunErrorCode(error);
+    console.log(`[medora-backup] run failed: ${code}`);
     await db
       .update(backupRuns)
       .set({ status: "failed", errorCode: code, completedAt: new Date() })
@@ -819,13 +845,9 @@ export async function ensureDefaultBackupPolicy(
   const orgs = await db.select({ id: organizations.id }).from(organizations).orderBy(asc(organizations.id)).limit(1);
   if (!orgs.length) return null;
   const organizationId = Number(orgs[0].id);
-  const branchRows = await db
-    .select({ id: branches.id })
-    .from(branches)
-    .where(and(eq(branches.organizationId, organizationId), eq(branches.active, 1)))
-    .orderBy(asc(branches.id))
-    .limit(1);
-  const branchId = branchRows.length ? Number(branchRows[0].id) : null;
+  // Org-wide (branchId=null): exports every branch and stays visible in the
+  // admin UI regardless of which branch scope is confirmed.
+  const branchId = null;
   const admins = await db
     .select({ id: users.id })
     .from(users)
