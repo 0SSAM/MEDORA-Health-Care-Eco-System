@@ -72,7 +72,7 @@ jobs:
           BUILT_IN_FORGE_API_KEY="ci-only-disabled" \
           setsid pnpm exec tsx server/_core/index.ts > /tmp/medora-verification-server.log 2>&1 &
           echo $! > /tmp/medora-verification-server.pid
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 180); do
             if curl --fail --silent http://127.0.0.1:4173/ >/dev/null; then exit 0; fi
             sleep 1
           done
