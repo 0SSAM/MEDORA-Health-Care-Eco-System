@@ -45,6 +45,7 @@ import {
   Loader2,
   LockKeyhole,
   Menu,
+  MessageCircle,
   PackageSearch,
   PhoneCall,
   Plus,
@@ -107,6 +108,7 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 
+const WhatsAppCenterPage = lazy(() => import("./WhatsAppCenter"));
 const PointOfSaleWorkspace = lazy(() =>
   import("@/components/PointOfSaleWorkspace").then(module => ({
     default: module.PointOfSaleWorkspace,
@@ -666,6 +668,13 @@ const defaultModules = [
     icon: PhoneCall,
   },
   {
+    id: "whatsapp",
+    label: "تواصل واتساب",
+    searchText:
+      "whatsapp واتساب رسائل المرضى تذكيرات المواعيد إرسال رسالة message reminders opt-in",
+    icon: MessageCircle,
+  },
+  {
     id: "catalog",
     label: "كتالوج الأصناف",
     searchText: "catalog medicines cosmetics supplies products",
@@ -868,6 +877,7 @@ const defaultModuleGroups: ReadonlyArray<{
       "prescriptions",
       "secondaryModules",
       "operations",
+      "whatsapp",
     ],
   },
   {
@@ -915,6 +925,7 @@ const defaultNextStepByModule: Record<string, string> = {
   security: "تحقق من إعدادات الحماية قبل تعديلها.",
   supplyChain: "راجع التنبؤ ثم أرسل الطلب للمراجعة.",
   customerCare: "ابحث عن العميل ثم افتح المتابعة المناسبة.",
+  whatsapp: "سجّل موافقة المريض ثم أرسل تأكيد أو تذكير الموعد عبر واتساب.",
   assistant:
     "اطرح سؤالاً تشغيلياً، استخدم الكتابة الذكية، أو افتح تذكرة للدعم الآلي.",
   backup:
@@ -1630,6 +1641,7 @@ export default function Home() {
       operations: ["admin", "manager", "pharmacist", "cashier"],
       customerCare: ["admin", "manager", "pharmacist", "cashier"],
       callCentre: ["admin", "manager", "pharmacist", "cashier"],
+      whatsapp: ["admin", "manager", "pharmacist", "cashier"],
       catalog: ["admin", "manager", "pharmacist"],
       icd10: ["admin", "manager", "pharmacist"],
       hardware: ["admin", "manager"],
@@ -1658,6 +1670,7 @@ export default function Home() {
           item.id === "aiGovernance" ||
           item.id === "assistant" ||
           item.id === "backup" ||
+          item.id === "whatsapp" ||
           item.id === "policyKnowledge" ||
           scopedModuleIds.includes(item.id))
     );
@@ -4043,6 +4056,12 @@ function ModulePanel({
         jurisdictionId={jurisdictionId}
         initialTab={secondaryModuleTabForRoute(active)!}
       />
+    );
+  if (active === "whatsapp")
+    return (
+      <LazyWorkspace resetKey={workspaceResetKey}>
+        <WhatsAppCenterPage />
+      </LazyWorkspace>
     );
   if (active === "catalog") return <CatalogWorkspace />;
   if (active === "icd10") return <NlmIcd10ReferencePanel />;
