@@ -24,6 +24,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { verifyInternalPassword } from "../domain/internal-auth";
+import { parseRoleAccountsJson, provisionRoleAccounts } from "./role-accounts-provisioning";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -442,12 +443,46 @@ function runSeedScript(script: string, args: string[] = []): boolean {
   return true;
 }
 
-function provisionRoleAccountsIfConfigured(): boolean {
-  const accountsFile = process.env.MEDORA_ROLE_ACCOUNTS_FILE;
-  if (!accountsFile || !fs.existsSync(accountsFile)) return true;
+async function provisionRoleAccountsIfConfigured(): Promise<boolean> {
   // Creates only missing accounts; existing passwords are never reset, so
-  // this is safe to run on every boot when an accounts file is supplied.
-  return runSeedScript("provision-role-accounts.mjs", ["--file", accountsFile]);
+  // this is safe to run on every boot. Two configuration routes:
+  //  - MEDORA_ROLE_ACCOUNTS_JSON: inline JSON (managed hosts like Render,
+  //    where no accounts file can be placed) — provisioned in-process.
+  //  - MEDORA_ROLE_ACCOUNTS_FILE: path to a medora-role-accounts.json file,
+  //    provisioned via scripts/provision-role-accounts.mjs.
+  // Fail-soft: bad JSON/config logs a warning and boot continues.
+  let ok = true;
+  const rawJson = process.env.MEDORA_ROLE_ACCOUNTS_JSON;
+  if (rawJson && rawJson.trim()) {
+    const { accounts, errors } = parseRoleAccountsJson(rawJson);
+    for (const error of errors) warn(error);
+    if (accounts.length) {
+      try {
+        const conn = await createConnection({ uri: process.env.DATABASE_URL as string });
+        try {
+          const result = await provisionRoleAccounts(
+            accounts,
+            async (sql, params = []) => (await conn.query(sql, params as never[]))[0],
+            log,
+            warn,
+          );
+          if (result.failed.length) ok = false;
+        } finally {
+          await conn.end();
+        }
+      } catch {
+        warn("role-account provisioning from MEDORA_ROLE_ACCOUNTS_JSON failed to connect; continuing boot");
+        ok = false;
+      }
+    } else if (errors.length) {
+      ok = false;
+    }
+  }
+  const accountsFile = process.env.MEDORA_ROLE_ACCOUNTS_FILE;
+  if (accountsFile && fs.existsSync(accountsFile)) {
+    ok = runSeedScript("provision-role-accounts.mjs", ["--file", accountsFile]) && ok;
+  }
+  return ok;
 }
 
 
@@ -670,7 +705,7 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
   // If the database already has credentials, it was provisioned before:
   // never re-run first-boot seeding (it would reset the admin password).
   if (fs.existsSync(markerPath) || (await databaseAlreadyProvisioned(url))) {
-    provisionRoleAccountsIfConfigured();
+    await provisionRoleAccountsIfConfigured();
     return;
   }
 
@@ -696,7 +731,7 @@ password: ${generated}
   const provisioned = runSeedScript("provision-medora.mjs", process.env.MEDORA_SEED_DRUGS === "0" ? [] : ["--drugs", path.join(ROOT, "data", "egyptian-drugs.csv")]);
   const rbacSeeded = runSeedScript("seed-rbac-and-roles.mjs");
   const deliverySeeded = runSeedScript("seed-delivery-zones.mjs");
-  const accountsProvisioned = provisionRoleAccountsIfConfigured();
+  const accountsProvisioned = await provisionRoleAccountsIfConfigured();
 
   if (!(provisioned && rbacSeeded && deliverySeeded && accountsProvisioned)) {
     // Do not mark bootstrap complete: the next boot must retry the failed
