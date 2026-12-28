@@ -36,6 +36,19 @@ services:
       # https://medora.onrender.com (used for absolute links/CORS if needed).
       - key: PUBLIC_BASE_URL
         sync: false
+      # Password-recovery e-mail (optional, off until set in the dashboard;
+      # see docs/password-recovery-email-ar-en.md). Needs PUBLIC_BASE_URL
+      # above plus a real e-mail on each staff account. Never commit values.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
       # Optional Better Stack heartbeat (secret token in URL; dashboard only).
       - key: BETTERSTACK_HEARTBEAT_URL
         sync: false

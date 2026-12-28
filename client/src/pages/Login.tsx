@@ -22,8 +22,8 @@ const copy = {
     heroBody: "دخول مؤسسي بصلاحيات مرتبطة بالفرع والجهة والاختصاص، مع سجل تدقيق للموظفين. لا تُرسل كلمات المرور إلى سجل التدقيق.",
     protectionTitle: "حماية متعددة الطبقات",
     protectionBody: "جلسات، صلاحيات، وحظر محاولات متكررة.",
-    recoveryCardTitle: "إعادة تعيين عبر المسؤول",
-    recoveryCardBody: "إرسال روابط الاستعادة بالبريد غير مهيأ حالياً؛ تتم إعادة التعيين بواسطة مسؤول مؤسستك.",
+    recoveryCardTitle: "استعادة كلمة المرور",
+    recoveryCardBody: "رابط بريدي أحادي الاستخدام عند تهيئة بريد المؤسسة، أو إعادة تعيين بواسطة المسؤول.",
     backHome: "العودة للصفحة العامة",
     staffKicker: "تسجيل دخول الموظفين",
     title: "دخول آمن حسب الدور",
@@ -37,7 +37,15 @@ const copy = {
     resetTitle: "إعادة تعيين كلمة المرور",
     recoveryTitle: "استعادة كلمة المرور",
     resetBody: "أنشئ كلمة مرور جديدة ثم سجّل الدخول من جديد.",
-    recoveryHonest: "إرسال روابط إعادة التعيين بالبريد أو الرسائل غير مهيأ في هذه النسخة، لذلك لن يصلك رابط تلقائياً. تواصل مع مسؤول مؤسستك لإعادة تعيين كلمة المرور، أو استخدم رابط إعادة تعيين سلّمه لك المسؤول مباشرة إن وُجد.",
+    recoveryHonest: "إرسال روابط إعادة التعيين بالبريد غير مهيأ في هذه النسخة، لذلك لن يصلك رابط تلقائياً. تواصل مع مسؤول مؤسستك لإعادة تعيين كلمة المرور، أو استخدم رابط إعادة تعيين سلّمه لك المسؤول مباشرة إن وُجد.",
+    recoveryIntro: "أدخل اسم المستخدم أو البريد الإلكتروني المرتبط بحسابك، وسنرسل رابط إعادة تعيين أحادي الاستخدام صالحاً لمدة 30 دقيقة إلى بريد الحساب إن وُجد.",
+    recoveryIdentifier: "اسم المستخدم أو البريد الإلكتروني",
+    recoveryIdentifierPlaceholder: "مثال: cashier.branch1 أو name@hospital.org",
+    sendRecoveryLink: "إرسال رابط إعادة التعيين",
+    sendingRecoveryLink: "جارٍ الإرسال…",
+    recoveryGeneric: "إذا كان الحساب موجوداً ومرتبطاً ببريد إلكتروني صحيح، فستصلك رسالة تحتوي على رابط إعادة تعيين صالح لمدة 30 دقيقة. تحقق أيضاً من مجلد الرسائل غير المرغوبة، أو تواصل مع مسؤول مؤسستك إن لم يصلك شيء.",
+    errRecoveryIdentifier: "أدخل اسم مستخدم أو بريداً إلكترونياً صحيحاً.",
+    errRecoveryRequest: "تعذر إرسال طلب الاستعادة حالياً. تأكد من الاتصال وحاول مرة أخرى، أو تواصل مع مسؤول مؤسستك.",
     username: "اسم المستخدم",
     password: "كلمة المرور",
     newPassword: "كلمة المرور الجديدة",
@@ -69,8 +77,8 @@ const copy = {
     heroBody: "Institutional sign-in with branch-, organization- and jurisdiction-scoped permissions and a staff audit trail. Passwords are never written to the audit log.",
     protectionTitle: "Layered protection",
     protectionBody: "Sessions, permissions, and repeated-attempt lockout.",
-    recoveryCardTitle: "Admin-assisted reset",
-    recoveryCardBody: "Emailed recovery links are not configured yet; your organization admin resets passwords.",
+    recoveryCardTitle: "Password recovery",
+    recoveryCardBody: "A single-use emailed link when institution mail is configured, or an admin-assisted reset.",
     backHome: "Back to the public page",
     staffKicker: "Staff sign-in",
     title: "Secure, role-based sign-in",
@@ -84,7 +92,15 @@ const copy = {
     resetTitle: "Reset password",
     recoveryTitle: "Password recovery",
     resetBody: "Create a new password, then sign in again.",
-    recoveryHonest: "Sending password-reset links by email or message is not configured in this deployment, so no link will arrive automatically. Contact your organization admin to reset your password, or use a reset link the admin handed you directly if you have one.",
+    recoveryHonest: "Sending password-reset links by email is not configured in this deployment, so no link will arrive automatically. Contact your organization admin to reset your password, or use a reset link the admin handed you directly if you have one.",
+    recoveryIntro: "Enter the username or email address linked to your account and we will send a single-use reset link, valid for 30 minutes, to the account email if one exists.",
+    recoveryIdentifier: "Username or email address",
+    recoveryIdentifierPlaceholder: "e.g. cashier.branch1 or name@hospital.org",
+    sendRecoveryLink: "Send reset link",
+    sendingRecoveryLink: "Sending…",
+    recoveryGeneric: "If the account exists and has a valid email address, a message with a reset link valid for 30 minutes is on its way. Check your spam folder too, or contact your organization admin if nothing arrives.",
+    errRecoveryIdentifier: "Enter a valid username or email address.",
+    errRecoveryRequest: "The recovery request could not be sent right now. Check your connection and try again, or contact your organization admin.",
     username: "Username",
     password: "Password",
     newPassword: "New password",
@@ -137,6 +153,7 @@ export default function Login() {
   const [resetConfirm, setResetConfirm] = useState("");
   const [recoveryError, setRecoveryError] = useState("");
   const [recoverySuccess, setRecoverySuccess] = useState("");
+  const [recoveryIdentifier, setRecoveryIdentifier] = useState("");
   const [serverUrl, setServerUrl] = useState(() => getServerBaseUrl());
   const showServerField = isNativeApp() || Boolean(getServerBaseUrl());
   const oauthConfigured = isOAuthConfigured();
@@ -155,6 +172,20 @@ export default function Login() {
     },
     onError: error => setInternalError(error.data?.code === "TOO_MANY_REQUESTS" ? t.errRateLimited : error.data?.httpStatus === 403 ? t.errRejected : t.errVerify),
   });
+  // Account-independent deployment status: lets this screen say honestly
+  // whether an emailed link can arrive before the user waits for one.
+  const recoveryStatus = trpc.auth.passwordRecoveryStatus.useQuery(undefined, {
+    enabled: recoveryOpen && !resetToken,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const requestReset = trpc.auth.requestPasswordReset.useMutation({
+    onSuccess: result => {
+      if (!result.deliveryConfigured) { setRecoverySuccess(""); setRecoveryError(t.recoveryHonest); return; }
+      setRecoveryError(""); setRecoverySuccess(t.recoveryGeneric);
+    },
+    onError: error => setRecoveryError(error.data?.code === "TOO_MANY_REQUESTS" ? t.errRateLimited : t.errRecoveryRequest),
+  });
   const completeReset = trpc.auth.resetPassword.useMutation({
     onSuccess: result => {
       if (!result.success) { setRecoveryError(result.message); return; }
@@ -171,6 +202,13 @@ export default function Login() {
     if (!password) { setInternalError(t.errPassword); return; }
     if (showServerField && serverUrl.trim() && !setServerBaseUrl(serverUrl)) { setInternalError(t.errServer); return; }
     internalLogin.mutate({ username, password });
+  };
+  const submitRecoveryRequest = (event: FormEvent) => {
+    event.preventDefault(); setRecoveryError(""); setRecoverySuccess("");
+    const identifier = recoveryIdentifier.trim();
+    if (identifier.length < 3 || (identifier.includes("@") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier))) { setRecoveryError(t.errRecoveryIdentifier); return; }
+    if (showServerField && serverUrl.trim() && !setServerBaseUrl(serverUrl)) { setRecoveryError(t.errServer); return; }
+    requestReset.mutate({ identifier });
   };
   const submitReset = (event: FormEvent) => {
     event.preventDefault(); setRecoveryError(""); setRecoverySuccess("");
@@ -226,11 +264,20 @@ export default function Login() {
                       <Button type="submit" disabled={completeReset.isPending} className="h-12 w-full bg-[#0d1b2a] hover:bg-[#16324a]">{completeReset.isPending ? <><Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" /> {t.checking}</> : <><KeyRound className="me-2 h-4 w-4" /> {t.savePassword}</>}</Button>
                     </form>
                   </>
-                ) : (
+                ) : recoveryStatus.data && !recoveryStatus.data.emailConfigured ? (
                   <div className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-900" role="note">
                     <ShieldCheck className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{t.recoveryHonest}</span>
                   </div>
+                ) : (
+                  <>
+                    <p className="mt-3 text-sm leading-6 text-slate-500">{t.recoveryIntro}</p>
+                    <form className="mt-6 space-y-4" onSubmit={submitRecoveryRequest} noValidate>
+                      <div className="space-y-2"><Label htmlFor="recovery-identifier">{t.recoveryIdentifier}</Label><Input id="recovery-identifier" autoComplete="username" inputMode="email" value={recoveryIdentifier} onChange={e => setRecoveryIdentifier(e.target.value)} placeholder={t.recoveryIdentifierPlaceholder} disabled={requestReset.isPending} aria-invalid={Boolean(recoveryError)} /></div>
+                      <Notice error={recoveryError} success={recoverySuccess} />
+                      <Button type="submit" disabled={requestReset.isPending} className="h-12 w-full bg-[#0d1b2a] hover:bg-[#16324a]">{requestReset.isPending ? <><Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" /> {t.sendingRecoveryLink}</> : <><KeyRound className="me-2 h-4 w-4" /> {t.sendRecoveryLink}</>}</Button>
+                    </form>
+                  </>
                 )}
                 <button type="button" onClick={() => { setRecoveryOpen(false); setRecoveryError(""); setRecoverySuccess(""); }} className="mt-6 w-full text-sm text-slate-500 hover:text-slate-900">{t.backToLogin}</button>
               </>
@@ -243,7 +290,7 @@ export default function Login() {
                   <Notice error={internalError} />
                   <Button type="submit" disabled={internalLogin.isPending} className="h-12 w-full bg-[#0d1b2a] text-base hover:bg-[#16324a]">{internalLogin.isPending ? <><Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" /> {t.verifying}</> : <><UserRound className="me-2 h-4 w-4" /> {t.signIn}</>}</Button>
                 </form>
-                <button type="button" onClick={() => { setRecoveryOpen(true); setRecoveryError(""); setRecoverySuccess(""); }} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-cyan-800 hover:text-cyan-950"><KeyRound className="h-4 w-4" /> {t.forgot}</button>
+                <button type="button" onClick={() => { setRecoveryOpen(true); setRecoveryIdentifier(username.trim()); setRecoveryError(""); setRecoverySuccess(""); }} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-cyan-800 hover:text-cyan-950"><KeyRound className="h-4 w-4" /> {t.forgot}</button>
                 <div className="my-7 flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-200" /><span>{t.orAdmin}</span><span className="h-px flex-1 bg-slate-200" /></div>
                 {oauthConfigured ? (
                   <Button type="button" variant="outline" onClick={() => startLogin()} className="h-12 w-full border-cyan-200 bg-white text-cyan-900 hover:bg-cyan-50">{t.adminLogin}</Button>

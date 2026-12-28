@@ -235,7 +235,10 @@ export const whatsappRouter = router({
         if (!whatsappConfigStatus(config).sendingReady) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
-            message: "واتساب غير مهيأ بعد. أكمل إعداد Meta والمتغيرات في Render أولاً (راجع دليل الإعداد).",
+            message:
+              config.provider === "vonage_sandbox"
+                ? "Vonage Sandbox غير مهيأ بعد. أكمل متغيرات VONAGE في Render أولاً (راجع دليل الإعداد)."
+                : "واتساب غير مهيأ بعد. أكمل إعداد Meta والمتغيرات في Render أولاً (راجع دليل الإعداد).",
           });
         }
         try {

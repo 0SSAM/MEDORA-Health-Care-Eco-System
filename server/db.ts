@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, authenticationEvents, internalCredentials, internalSessions, passwordResetTokens, users, ndaAcceptances, organizationMemberships, branchUsers, branches, branchJurisdictions, organizations, jurisdictionProfiles, healthcarePatients, ePrescriptions, ePrescriptionLines } from "../drizzle/schema";
@@ -146,10 +146,51 @@ export async function getInternalCredentialByUsername(username: string) {
   return result[0];
 }
 
+/**
+ * Resolve the account behind a password-recovery identifier (username or
+ * e-mail). Returns `undefined` for unknown identifiers and for an e-mail
+ * shared by more than one credential, so callers can answer generically
+ * without ever mailing the wrong person. The stored e-mail is returned for
+ * delivery only; it must never be echoed to the unauthenticated caller.
+ */
+export async function getInternalCredentialForRecovery(identifier: { kind: "username" | "email"; value: string }) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select({
+    userId: internalCredentials.userId,
+    credentialId: internalCredentials.id,
+    username: internalCredentials.username,
+    email: users.email,
+    active: internalCredentials.active,
+  }).from(internalCredentials)
+    .innerJoin(users, eq(users.id, internalCredentials.userId))
+    .where(identifier.kind === "username"
+      ? eq(internalCredentials.username, identifier.value)
+      : sql`lower(${users.email}) = ${identifier.value}`)
+    .limit(2);
+  if (rows.length !== 1) return undefined;
+  const row = rows[0];
+  return { userId: row.userId, credentialId: row.credentialId, username: row.username, email: row.email, active: Boolean(row.active) };
+}
+
 export async function createPasswordResetToken(input: { userId: number; credentialId: number; token: string; expiresAt: Date }) {
   const db = await getDb();
   if (!db) throw new Error("Password recovery requires a database");
-  await db.insert(passwordResetTokens).values({ userId: input.userId, credentialId: input.credentialId, tokenHash: hashSessionToken(input.token), expiresAt: input.expiresAt });
+  // Only the newest link may work: issuing a token invalidates every earlier
+  // unused token for the same credential, atomically with the insert.
+  await db.transaction(async tx => {
+    await tx.update(passwordResetTokens).set({ usedAt: new Date() })
+      .where(and(eq(passwordResetTokens.credentialId, input.credentialId), isNull(passwordResetTokens.usedAt)));
+    await tx.insert(passwordResetTokens).values({ userId: input.userId, credentialId: input.credentialId, tokenHash: hashSessionToken(input.token), expiresAt: input.expiresAt });
+  });
+}
+
+/** Invalidate a just-issued token whose e-mail could not be delivered. */
+export async function invalidatePasswordResetToken(token: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(passwordResetTokens).set({ usedAt: new Date() })
+    .where(and(eq(passwordResetTokens.tokenHash, hashSessionToken(token)), isNull(passwordResetTokens.usedAt)));
 }
 
 export async function resetInternalPasswordWithToken(input: { token: string; passwordHash: string }) {

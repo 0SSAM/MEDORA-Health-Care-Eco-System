@@ -19,8 +19,11 @@ const statusLabel: Record<string, string> = {
 /**
  * WhatsApp patient-communication center: configuration status (never secret
  * values), opt-in registry, message queue, test send, reminder run, and the
- * wa.me click-to-chat fallback that works with no Meta configuration.
- * No clinical details are ever sent over WhatsApp — templates only.
+ * wa.me click-to-chat fallback that works with no provider configuration.
+ * Provider is Meta Cloud API or the Vonage WhatsApp Sandbox (test-only:
+ * joined recipients, 24-hour window, plain text instead of templates) —
+ * the status section states which one is active and its limits honestly.
+ * No clinical details are ever sent over WhatsApp.
  */
 export default function WhatsAppCenterPage() {
   const scope = useConfirmedScope();
@@ -61,6 +64,8 @@ export default function WhatsAppCenterPage() {
 
   const configured = status.data?.configured;
   const sendingReady = status.data?.sendingReady;
+  const sandbox = Boolean(status.data?.sandbox);
+  const provider = status.data?.provider;
 
   return (
     <main dir="rtl" className="min-h-screen bg-slate-950 text-slate-100 px-4 py-6 md:px-8">
@@ -81,11 +86,30 @@ export default function WhatsAppCenterPage() {
           <h2 className="text-lg font-semibold">حالة الإعداد</h2>
           {status.isLoading ? (
             <p className="mt-2 text-sm text-slate-400">جارٍ التحقق…</p>
+          ) : configured && sandbox ? (
+            <div className="mt-2 space-y-2 text-sm text-amber-200">
+              <p>
+                وضع الاختبار مفعّل: الإرسال عبر <span dir="ltr">Vonage WhatsApp Sandbox</span> من رقم تجريبي مشترك —
+                ليس رقم المنشأة، وليس إرسالًا إنتاجيًا للمرضى. التذكيرات قبل الموعد بـ{status.data?.reminderOffsetsHours.join(" و")} ساعة.
+              </p>
+              <ul className="list-inside list-disc space-y-1 text-slate-300">
+                <li>تصل الرسائل فقط لأرقام انضمت للـSandbox (أرسلت كود الانضمام لرقم Vonage التجريبي) وخلال 24 ساعة من آخر رسالة منها؛ غير ذلك تُرفض وتظهر كفشل في الطابور.</li>
+                <li>لا توجد قوالب معتمدة في الـSandbox: تُرسل نصوص القوالب العربية كنص عادي.</li>
+                <li>ردود واتساب (ومنها «إلغاء») لا تصل إلى النظام في هذا الوضع؛ إلغاء الاشتراك يتم من هذه الصفحة.</li>
+                <li>موافقة المريض المسجلة هنا ما زالت شرطًا قبل أي إرسال، وممنوع أي تفاصيل طبية كالمعتاد.</li>
+              </ul>
+            </div>
           ) : configured ? (
-            <p className="mt-2 text-sm text-emerald-300">واتساب مهيأ وجاهز للإرسال. التذكيرات قبل الموعد بـ{status.data?.reminderOffsetsHours.join(" و")} ساعة.</p>
+            <p className="mt-2 text-sm text-emerald-300">واتساب مهيأ وجاهز للإرسال عبر Meta. التذكيرات قبل الموعد بـ{status.data?.reminderOffsetsHours.join(" و")} ساعة.</p>
           ) : (
             <div className="mt-2 space-y-2 text-sm text-amber-200">
-              <p>واتساب غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد.</p>
+              <p>
+                {provider === "unknown"
+                  ? "قيمة WHATSAPP_PROVIDER غير معروفة — الإرسال متوقف تمامًا حتى تصحيحها (meta أو vonage_sandbox)."
+                  : sandbox
+                    ? "Vonage Sandbox غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد."
+                    : "واتساب غير مهيأ بعد — الإرسال التلقائي متوقف، ولن تُرسل أي رسالة حتى اكتمال الإعداد."}
+              </p>
               <p className="text-slate-400">المتغيرات الناقصة في إعدادات الخادم (Render):</p>
               <ul className="list-inside list-disc font-mono text-xs" dir="ltr">
                 {(status.data?.missing ?? []).map((name) => <li key={name}>{name}</li>)}
@@ -138,7 +162,8 @@ export default function WhatsAppCenterPage() {
                 className="rounded-lg bg-cyan-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
                 إرسال رسالة اختبار
               </button>
-              {!sendingReady && <p className="text-xs text-slate-500">رسالة الاختبار متاحة بعد اكتمال إعداد Meta والمتغيرات.</p>}
+              {!sendingReady && <p className="text-xs text-slate-500">رسالة الاختبار متاحة بعد اكتمال إعداد مزوّد واتساب والمتغيرات.</p>}
+              {sendingReady && sandbox && <p className="text-xs text-amber-300">قبل الاختبار: انضم برقمك إلى Vonage Sandbox (أرسل كود الانضمام من حساب Vonage إلى الرقم التجريبي)، وإلا ستُرفض الرسالة.</p>}
               <button type="button" disabled={!enabled || runReminders.isPending}
                 onClick={() => runReminders.mutate(S)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold disabled:opacity-50">
@@ -179,7 +204,11 @@ export default function WhatsAppCenterPage() {
 
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <h2 className="text-lg font-semibold">قوالب الرسائل العربية</h2>
-          <p className="mt-1 text-sm text-slate-400">سجّل هذه القوالب بنفس الاسم والنص في Meta WhatsApp Manager وانتظر اعتمادها قبل الإرسال الفعلي.</p>
+          <p className="mt-1 text-sm text-slate-400">
+            {sandbox
+              ? "في وضع Vonage Sandbox لا تُسجَّل قوالب عند Meta: تُرسل هذه النصوص العربية كنص عادي للأرقام المنضمة للـSandbox فقط وخلال نافذة 24 ساعة."
+              : "سجّل هذه القوالب بنفس الاسم والنص في Meta WhatsApp Manager وانتظر اعتمادها قبل الإرسال الفعلي."}
+          </p>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             {(status.data?.templates ?? []).map((t: any) => (
               <article key={t.key} className="rounded-xl bg-slate-950 p-4">

@@ -15,7 +15,7 @@
     },
     {
       "path": "drizzle/schema.ts",
-      "sha256": "fe680576314e402560c0d3e176474d632b0991aa2d5f313cc9b5c66ef12b5fa7"
+      "sha256": "8619197ab291af56c11c39cadbe7ed6eae4ab74393512285902450a8c0591c44"
     },
     {
       "path": "drizzle/0054_solid_wallow.sql",

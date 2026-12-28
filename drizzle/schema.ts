@@ -881,6 +881,7 @@ export const healthcareEncounters = mysqlTable("healthcare_encounters", {
   branchId: int("branchId").notNull(),
   patientId: int("patientId").notNull(),
   facilityId: int("facilityId").notNull(),
+  appointmentId: int("appointmentId"),
   encounterType: mysqlEnum("encounterType", ["primary_care", "outpatient", "emergency", "inpatient", "day_surgery", "telehealth", "follow_up"]).notNull(),
   status: mysqlEnum("status", ["scheduled", "arrived", "in_progress", "referred", "admitted", "discharged", "cancelled"]).default("scheduled").notNull(),
   attendingUserId: int("attendingUserId"),
@@ -891,7 +892,7 @@ export const healthcareEncounters = mysqlTable("healthcare_encounters", {
   createdByUserId: int("createdByUserId").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, table => ({ patientTimeIdx: index("healthcare_encounters_patient_time_idx").on(table.organizationId, table.branchId, table.patientId, table.createdAt), statusIdx: index("healthcare_encounters_status_idx").on(table.organizationId, table.branchId, table.status) }));
+}, table => ({ patientTimeIdx: index("healthcare_encounters_patient_time_idx").on(table.organizationId, table.branchId, table.patientId, table.createdAt), statusIdx: index("healthcare_encounters_status_idx").on(table.organizationId, table.branchId, table.status), appointmentIdx: uniqueIndex("healthcare_encounters_appointment_idx").on(table.appointmentId) }));
 
 export const healthcareAppointments = mysqlTable("healthcare_appointments", {
   id: int("id").autoincrement().primaryKey(),
@@ -991,7 +992,7 @@ export const healthcareAdmissions = mysqlTable("healthcare_admissions", {
 }, table => ({ scopeIdx: index("healthcare_admissions_scope_status_idx").on(table.organizationId, table.jurisdictionId, table.branchId, table.status), patientIdx: index("healthcare_admissions_patient_idx").on(table.organizationId, table.patientId) }));
 
 export const healthcareClinicalOrders = mysqlTable("healthcare_clinical_orders", {
-  id: int("id").autoincrement().primaryKey(), organizationId: int("organizationId").notNull(), jurisdictionId: int("jurisdictionId").notNull(), branchId: int("branchId").notNull(), patientId: int("patientId").notNull(), encounterId: int("encounterId").notNull(), orderType: mysqlEnum("orderType", ["lab", "radiology", "medication", "procedure", "referral"]).notNull(), serviceCode: varchar("serviceCode", { length: 120 }).notNull(), status: mysqlEnum("status", ["requested", "scheduled", "in_progress", "resulted", "cancelled"]).default("requested").notNull(), resultEncrypted: text("resultEncrypted"), orderedByUserId: int("orderedByUserId").notNull(), createdAt: timestamp("createdAt").defaultNow().notNull(), updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  id: int("id").autoincrement().primaryKey(), organizationId: int("organizationId").notNull(), jurisdictionId: int("jurisdictionId").notNull(), branchId: int("branchId").notNull(), patientId: int("patientId").notNull(), encounterId: int("encounterId").notNull(), orderType: mysqlEnum("orderType", ["lab", "radiology", "medication", "procedure", "referral"]).notNull(), serviceCode: varchar("serviceCode", { length: 120 }).notNull(), status: mysqlEnum("status", ["requested", "scheduled", "in_progress", "resulted", "cancelled"]).default("requested").notNull(), resultEncrypted: text("resultEncrypted"), orderedByUserId: int("orderedByUserId").notNull(), resultedByUserId: int("resultedByUserId"), resultedAt: timestamp("resultedAt"), createdAt: timestamp("createdAt").defaultNow().notNull(), updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ scopeIdx: index("healthcare_orders_scope_status_idx").on(table.organizationId, table.jurisdictionId, table.branchId, table.status), encounterIdx: index("healthcare_orders_encounter_idx").on(table.encounterId) }));
 
 export const insurancePayerContracts = mysqlTable("insurance_payer_contracts", {

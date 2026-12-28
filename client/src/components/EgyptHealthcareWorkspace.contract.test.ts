@@ -25,14 +25,17 @@ describe("EgyptHealthcareWorkspace clinic-path contract", () => {
     expect(source).not.toContain("listOrganizationMemberships");
   });
 
-  it("keeps the clinic view non-identifying and internal-only", async () => {
+  it("keeps the clinic view internal-only with authorized decrypted-name display", async () => {
     const source = await readFile(new URL("./EgyptHealthcareWorkspace.tsx", import.meta.url), "utf8");
 
     expect(source).toContain("localMedicalRecordNumber");
     expect(source).toContain("externalOperations === \"blocked\"");
     expect(source).toContain("No external request is sent.");
-    expect(source).not.toContain("patient.fullName");
+    // Phase 3: decrypted name arrives only from the registrar-authorized
+    // server response; ciphertext/hashes never reach the client.
+    expect(source).toContain("patient.fullName");
     expect(source).not.toContain("patient.name");
+    expect(source).not.toContain("fullNameEncrypted");
     expect(source).not.toContain("patient.facilityId");
     expect(source).not.toContain("medicalRecordNumber");
     expect(source).not.toContain("externalScheduling");
@@ -346,13 +349,13 @@ describe("EgyptHealthcareWorkspace clinic-path contract", () => {
     expect(source).not.toContain("publicBooking");
   });
 
-  it("records check-in only for internal confirmed appointments without clinical or external behavior", async () => {
+  it("records check-in for internal confirmed appointments and creates the linked visit without external behavior", async () => {
     const source = await readFile(new URL("./EgyptHealthcareWorkspace.tsx", import.meta.url), "utf8");
 
     expect(source).toContain("confirmedAppointments");
     expect(source).toContain("checkInInternalAppointment");
     expect(source).toContain("checkInHelp");
-    expect(source).toContain("This action records check-in only for a confirmed appointment within the current scope. It does not add clinical narrative or attendance evidence, and it does not send a message, calendar entry, or notification to a provider or patient, or alter public booking.");
+    expect(source).toContain("This action records check-in for a confirmed appointment within the current scope and creates a visit (encounter) linked to the patient, branch, and provider. It does not send a message, calendar entry, or notification to a provider or patient, or alter public booking.");
     expect(source).not.toContain("syncCalendar");
     expect(source).not.toContain("notifyPatient");
     expect(source).not.toContain("publicBooking");
@@ -368,5 +371,24 @@ describe("EgyptHealthcareWorkspace clinic-path contract", () => {
     expect(source).not.toContain("syncCalendar");
     expect(source).not.toContain("notifyPatient");
     expect(source).not.toContain("publicBooking");
+  });
+
+  it("registers patients and lists/searches decrypted names from the authorized server response only", async () => {
+    const source = await readFile(new URL("./EgyptHealthcareWorkspace.tsx", import.meta.url), "utf8");
+
+    expect(source).toContain("trpc.egyptHealthcare.createPatient.useMutation");
+    expect(source).toContain("validatePatientRegistration(patientDraft)");
+    expect(source).toContain("PATIENT_REGISTRATION_MESSAGES");
+    expect(source).toContain("تسجيل مريض جديد");
+    expect(source).toContain("Register a new patient");
+    expect(source).toContain("patient.fullName ?? patientCopy.nameUnavailable");
+    expect(source).toContain("appliedPatientSearch");
+    expect(source).toContain("medical_record_number_exists");
+    expect(source).toContain("national_id_already_registered");
+    // Decryption and ciphertext stay on the server.
+    expect(source).not.toContain("fullNameEncrypted");
+    expect(source).not.toContain("decryptPatientValue");
+    expect(source).not.toContain("nationalIdHash");
+    expect(source).not.toContain("phoneHash");
   });
 });

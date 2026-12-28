@@ -28,7 +28,9 @@ import {
   phoneHash,
   readWhatsAppConfig,
   reminderIdempotencyKey,
+  renderTemplateParameters,
   templateParameters,
+  whatsappConfigStatus,
   type WhatsAppConfig,
 } from "./policy";
 
@@ -309,7 +311,10 @@ export async function processOutbox(
 ): Promise<ProcessResult> {
   await ensureWhatsAppTables(db);
   const result: ProcessResult = { processed: 0, sent: 0, failed: 0, blocked: 0, notConfigured: false };
-  if (!config.accessToken || !config.phoneNumberId) {
+  // Provider-aware gate: Meta credentials or Vonage sandbox credentials,
+  // whichever WHATSAPP_PROVIDER selects; unknown/unconfigured fails closed
+  // and queued messages simply wait (no attempts burned).
+  if (!whatsappConfigStatus(config).sendingReady) {
     result.notConfigured = true;
     return result;
   }
@@ -349,6 +354,10 @@ export async function processOutbox(
             metaTemplateName: template.metaName,
             languageCode: template.languageCode,
             parameters,
+            // Providers without approved templates (Vonage sandbox) send
+            // this rendered Arabic body as plain text; rendering re-runs
+            // the clinical guard on the stored parameters.
+            renderedText: renderTemplateParameters(template, parameters),
           })
         ).platformMessageId;
       } else {
@@ -365,7 +374,9 @@ export async function processOutbox(
         userId: msg.createdByUserId,
         organizationId: msg.organizationId,
         branchId: msg.branchId,
-        action: "whatsapp_message_sent",
+        // Provider in the action name keeps the audit trail honest about
+        // which backend (Meta vs Vonage sandbox) actually sent the message.
+        action: config.provider === "vonage_sandbox" ? "whatsapp_message_sent_vonage_sandbox" : "whatsapp_message_sent",
         entityId: String(msg.id),
       });
     } catch (err) {

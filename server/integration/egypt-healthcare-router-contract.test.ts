@@ -234,7 +234,7 @@ describe("Egypt healthcare router contract", () => {
     expect(summarySource).not.toContain("notify");
   });
 
-  it("keeps patient-record foundation reads scoped and free of encrypted identity or clinical content", async () => {
+  it("decrypts patient names server-side only under registrar RBAC, branch scope, and audit", async () => {
     const patients = appRouter._def.procedures["egyptHealthcare.patients"];
     const encounters = appRouter._def.procedures["egyptHealthcare.encounters"];
     const source = await readFile(new URL("../routers/egypt-healthcare.ts", import.meta.url), "utf8");
@@ -244,10 +244,22 @@ describe("Egypt healthcare router contract", () => {
     expect(patients).toBeDefined();
     expect(encounters).toBeDefined();
     expect(encountersSource).toContain("await assertEgyptScope");
-    expect(patientsSource).toContain("await assertEgyptScope");
+    expect(patientsSource).toContain("await assertPatientRegistrar");
     expect(patientsSource).toContain("localMedicalRecordNumber");
-    expect(patientsSource).not.toContain("fullNameEncrypted");
+    // Ciphertext is selected and decrypted on the server; only the
+    // decrypted display name (or null) is mapped into the response.
+    expect(patientsSource).toContain("fullName: decryptPatientValue(row.fullNameEncrypted)");
     expect(patientsSource).not.toContain("dateOfBirthEncrypted");
+    expect(patientsSource).not.toContain("nationalIdHash: row");
+    expect(patientsSource).toContain("healthcare_patients_listed");
+    expect(source).toContain("isPatientRegistrarRole");
+    const createPatientSource = source.slice(source.indexOf("createPatient:"), source.indexOf("referrals:"));
+    expect(createPatientSource).toContain("await assertPatientRegistrar");
+    expect(createPatientSource).toContain("validatePatientRegistration(input)");
+    expect(createPatientSource).toContain("healthcare_patient_registered");
+    expect(createPatientSource).toContain("medical_record_number_exists");
+    expect(createPatientSource).toContain("national_id_already_registered");
+    expect(createPatientSource).toContain("patientLookupHash");
     expect(encountersSource).not.toContain("clinicalNotes");
     expect(encountersSource).not.toContain("diagnosis");
   });

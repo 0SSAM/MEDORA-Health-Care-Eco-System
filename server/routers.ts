@@ -40,7 +40,13 @@ import { dispensingRouter } from "./routers/dispensing";
 import { icd11Router } from "./routers/icd11";
 import { syncRouter } from "./routers/sync";
 import { whatsappRouter } from "./routers/whatsapp";
-import { createPasswordResetToken, getInternalCredentialByUsername, getInternalScopeForUser, createInternalSession, recordAuthenticationEvent, resetInternalPasswordWithToken, revokeInternalSession, getUserById } from "./db";
+import { createPasswordResetToken, getInternalCredentialByUsername, getInternalCredentialForRecovery, getInternalScopeForUser, createInternalSession, invalidatePasswordResetToken, recordAuthenticationEvent, resetInternalPasswordWithToken, revokeInternalSession, getUserById } from "./db";
+import { createPasswordRecoveryRateLimiter, getPasswordRecoveryConfig, isPasswordRecoveryEmailConfigured, processPasswordRecoveryRequest } from "./domain/password-recovery-email";
+
+// Per-identifier + per-IP recovery limits (in addition to the auth bucket in
+// _core/security.ts). In-process like the existing limiter; see
+// docs/password-recovery-email-ar-en.md for the multi-instance caveat.
+const passwordRecoveryRateLimiter = createPasswordRecoveryRateLimiter();
 import { assertPasswordPolicy, createInternalSessionToken, INTERNAL_LOCKOUT_MS, INTERNAL_MAX_FAILED_ATTEMPTS, INTERNAL_SESSION_COOKIE, INTERNAL_SESSION_TTL_MS, isLocked, nextLoginFailureState, normalizeInternalUsername, verifyInternalPassword } from "./domain/internal-auth";
 import { hashInternalPassword, hashAuditRecord } from "./domain/internal-auth";
 import { safeErrorLabel } from "./domain/safe-error";
@@ -188,12 +194,23 @@ export const appRouter = router({
         audit: { ...safeEvent, recordHash: hashAuditRecord(safeEvent), integrity: "tamper-evident" as const },
       };
     }),
-    securityReadiness: protectedProcedure.query(() => ({
-      twoFactorState: "deferred" as const,
-      recoveryChannelState: "deferred" as const,
-      emailProviderConfigured: false as const,
-      externalActivation: "blocked" as const,
-      reason: "لا توجد قناة بريد أو OTP مؤسسية موثقة حالياً؛ تبقى الأسرار والرموز والتسليم الخارجي مغلقة بأمان.",
+    securityReadiness: protectedProcedure.query(() => {
+      const emailConfigured = isPasswordRecoveryEmailConfigured();
+      return {
+        twoFactorState: "deferred" as const,
+        recoveryChannelState: emailConfigured ? "ready" as const : "deferred" as const,
+        emailProviderConfigured: emailConfigured,
+        externalActivation: emailConfigured ? "ready" as const : "blocked" as const,
+        reason: emailConfigured
+          ? "استعادة كلمة المرور بالبريد مهيأة عبر SMTP المؤسسة (SMTP_HOST/PUBLIC_BASE_URL) مع روابط أحادية الاستخدام وحدود معدل؛ تبقى المصادقة الثنائية مؤجلة."
+          : "إرسال روابط الاستعادة بالبريد غير مهيأ (SMTP_HOST/SMTP_FROM/PUBLIC_BASE_URL)؛ تتم إعادة التعيين بواسطة مسؤول المؤسسة وتبقى الأسرار والرموز مغلقة بأمان.",
+      };
+    }),
+    // Public, account-independent status so the login screen can be honest
+    // about whether e-mailed recovery links can arrive at all. Reveals only
+    // deployment configuration, never whether an account exists.
+    passwordRecoveryStatus: publicProcedure.query(() => ({
+      emailConfigured: isPasswordRecoveryEmailConfigured(),
     })),
     internalLogin: publicProcedure.input(z.object({ username: z.string().min(3).max(80), password: z.string().min(1).max(200) })).mutation(async ({ ctx, input }) => {
       const recordLoginFailure = async (event: Parameters<typeof recordAuthenticationEvent>[0]) => {
@@ -256,19 +273,45 @@ export const appRouter = router({
         return { success: false as const, message: "تعذر التحقق من البيانات حالياً. تأكد من الاتصال وحاول مرة أخرى." };
       }
     }),
-    requestPasswordReset: publicProcedure.input(z.object({ username: z.string().min(3).max(80) })).mutation(async ({ input }) => {
-      const generic = { success: true as const, message: "إذا كانت بيانات الحساب صحيحة، فسيتم إرسال تعليمات الاستعادة عبر قناة المؤسسة المعتمدة." };
-      let username: string;
-      try { username = normalizeInternalUsername(input.username); } catch { return generic; }
-      const credential = await getInternalCredentialByUsername(username);
-      if (!credential || !credential.active) {
-        await recordAuthenticationEvent({ username, eventType: "password_reset_requested", source: "internal" });
-        return generic;
+    // Anti-enumeration: when e-mail delivery is configured, the response is
+    // identical for existing, unknown, disabled, e-mail-less, rate-limited,
+    // and undeliverable accounts, and the lookup/token/e-mail work runs
+    // unawaited so timing reveals nothing either. When delivery is NOT
+    // configured the response says so honestly and no token is minted.
+    // `username` is kept as a legacy alias of `identifier`.
+    requestPasswordReset: publicProcedure.input(z.object({
+      identifier: z.string().trim().min(3).max(320).optional(),
+      username: z.string().trim().min(3).max(320).optional(),
+    }).refine(input => Boolean(input.identifier || input.username), { message: "identifier required" })).mutation(async ({ ctx, input }) => {
+      const config = getPasswordRecoveryConfig();
+      const identifier = input.identifier ?? input.username ?? "";
+      const work = processPasswordRecoveryRequest({
+        config,
+        limiter: passwordRecoveryRateLimiter,
+        findAccount: getInternalCredentialForRecovery,
+        createToken: createPasswordResetToken,
+        invalidateToken: invalidatePasswordResetToken,
+        createTokenValue: createInternalSessionToken,
+        recordRequested: async ({ username, userId }) => {
+          await recordAuthenticationEvent({ username, userId, eventType: "password_reset_requested", source: "internal" });
+        },
+        onDeliveryError: error => console.error("[Auth] password recovery delivery unavailable:", safeErrorLabel(error)),
+      }, { identifier, clientKey: ctx.req.ip || "unknown" });
+      if (!config) {
+        // Nothing can be delivered; still rate-limit + audit, then be honest.
+        await work.catch(() => undefined);
+        return {
+          success: true as const,
+          deliveryConfigured: false as const,
+          message: "إرسال روابط إعادة التعيين بالبريد غير مهيأ في هذه النسخة، لذلك لن يصلك رابط تلقائياً. تواصل مع مسؤول مؤسستك لإعادة تعيين كلمة المرور.",
+        };
       }
-      const token = createInternalSessionToken();
-      await createPasswordResetToken({ userId: credential.userId, credentialId: credential.id, token, expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
-      await recordAuthenticationEvent({ username, userId: credential.userId, eventType: "password_reset_requested", source: "internal" });
-      return generic;
+      void work.catch(error => console.error("[Auth] password recovery request failed:", safeErrorLabel(error)));
+      return {
+        success: true as const,
+        deliveryConfigured: true as const,
+        message: "إذا كان الحساب موجوداً ومرتبطاً ببريد إلكتروني صحيح، فستصلك رسالة تحتوي على رابط إعادة تعيين صالح لمدة 30 دقيقة. تحقق أيضاً من مجلد الرسائل غير المرغوبة.",
+      };
     }),
     resetPassword: publicProcedure.input(z.object({ token: z.string().min(32).max(200), password: z.string().min(12).max(200), confirmPassword: z.string().min(12).max(200) })).mutation(async ({ input }) => {
       if (input.password !== input.confirmPassword) return { success: false as const, message: "كلمتا المرور غير متطابقتين" };

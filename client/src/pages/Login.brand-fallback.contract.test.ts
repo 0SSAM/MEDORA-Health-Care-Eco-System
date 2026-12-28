@@ -23,8 +23,14 @@ describe("login brand contract", () => {
     expect(source).toContain("adminNotConfigured");
   });
 
-  it("is honest that reset-link delivery is not configured", () => {
+  it("requests recovery by username or email and stays honest about configuration", () => {
+    expect(source).toContain("requestPasswordReset");
+    expect(source).toContain("passwordRecoveryStatus");
+    expect(source).toContain("recoveryIdentifier");
+    // Generic anti-enumeration copy when configured; honest admin guidance
+    // when e-mail delivery is not configured. Never promises a sent link.
+    expect(source).toContain("recoveryGeneric");
     expect(source).toContain("recoveryHonest");
-    expect(source).not.toContain("requestPasswordReset");
+    expect(source).toContain("deliveryConfigured");
   });
 });

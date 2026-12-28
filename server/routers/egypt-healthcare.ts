@@ -1,23 +1,23 @@
-import { and, count, desc, eq, or } from "drizzle-orm";
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { auditLogs, branches, branchJurisdictions, branchUsers, healthcareAdmissions, healthcareAppointments, healthcareBeds, healthcareClinicalOrders, healthcareEncounters, healthcareFacilities, healthcarePatients, healthcareReferrals, hospitalBillingAccounts, insuranceAppeals, insuranceClaims, insuranceMembers, insurancePayerContracts, insurancePreauthorizations, insuranceRemittances, gaharReadinessProfiles, gaharCriteria, gaharEvidence, gaharCorrectiveActions, gaharQualityIndicators, jurisdictionProfiles, organizationMemberships } from "../../drizzle/schema";
 import { hashAuditRecord } from "../domain/internal-auth";
+import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes } from "../domain/patient-registration";
+import { foldPatientSearchText, normalizeDigits, normalizeEgyptianMobile, validatePatientRegistration } from "../../shared/patient-registration";
+import { canCreateReferral, canPlaceClinicalOrder, canRecordClinicalResult, canRecordResultForOrderStatus, isEncounterOpenForClinicalWork, isResultableOrderType, isValidReferralTargetBranch } from "../domain/clinical-spine-policy";
 
 const facilityType = z.enum(["government_hospital", "private_hospital", "primary_care", "laboratory", "radiology", "rehabilitation"]);
 const claimStatus = z.enum(["draft", "ready", "submitted", "received", "under_review", "approved", "partially_approved", "rejected", "appealed", "paid", "reconciled", "cancelled"]);
 
 function encryptPatientValue(value: string) {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical encryption key is not configured" });
-  const key = createHash("sha256").update(`MEDORA-EG-CLINICAL:${secret}`).digest();
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return JSON.stringify({ algorithm: "AES-256-GCM", keyVersion: "jwt-derived-v1", iv: iv.toString("base64"), authTag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64") });
+  try {
+    return encryptPatientValueOrThrow(value);
+  } catch {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical encryption key is not configured" });
+  }
 }
 
 async function assertEgyptScope(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, role: string, organizationId: number, jurisdictionId: number, branchId?: number) {
@@ -51,6 +51,21 @@ async function assertBillingWriter(db: NonNullable<Awaited<ReturnType<typeof get
   }
 }
 
+/**
+ * Patient identity (decrypted name display + registration) is restricted to
+ * front-desk/clinical organization roles inside an authorized branch.
+ * compliance_officer/auditor deliberately excluded: they review audit logs,
+ * they do not need patient names. Global admin keeps the existing bypass.
+ */
+async function assertPatientRegistrar(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, role: string, organizationId: number, jurisdictionId: number, branchId: number) {
+  await assertEgyptScope(db, userId, role, organizationId, jurisdictionId, branchId);
+  if (role === "admin") return;
+  const membership = await db.select({ organizationRole: organizationMemberships.organizationRole }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userId, userId), eq(organizationMemberships.active, 1))).limit(1);
+  if (!membership.length || !isPatientRegistrarRole(membership[0].organizationRole)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Patient registration permission denied" });
+  }
+}
+
 async function assertAppointmentReferencesInScope(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, input: { organizationId: number; jurisdictionId: number; branchId: number; patientId: number; facilityId: number }) {
   const [patient, facility] = await Promise.all([
     db.select({ id: healthcarePatients.id }).from(healthcarePatients).where(and(eq(healthcarePatients.id, input.patientId), eq(healthcarePatients.organizationId, input.organizationId), eq(healthcarePatients.jurisdictionId, input.jurisdictionId), eq(healthcarePatients.branchId, input.branchId), eq(healthcarePatients.active, 1))).limit(1),
@@ -75,10 +90,70 @@ function dbOrThrow(db: Awaited<ReturnType<typeof getDb>>) {
   return db;
 }
 
+type ClinicalDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+
+async function assertClinicalWriter(db: ClinicalDb, userId: number, role: string, organizationId: number, jurisdictionId: number, branchId: number, allowed: (organizationRole: string | null) => boolean, message: string) {
+  await assertEgyptScope(db, userId, role, organizationId, jurisdictionId, branchId);
+  if (role === "admin") return;
+  const membership = await db.select({ organizationRole: organizationMemberships.organizationRole }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userId, userId), eq(organizationMemberships.active, 1))).limit(1);
+  if (!membership.length || !allowed(membership[0].organizationRole)) {
+    throw new TRPCError({ code: "FORBIDDEN", message });
+  }
+}
+
+async function assertProviderInBranch(db: ClinicalDb, branchId: number, providerUserId: number) {
+  const membership = await db.select({ id: branchUsers.id }).from(branchUsers).where(and(eq(branchUsers.branchId, branchId), eq(branchUsers.userId, providerUserId), eq(branchUsers.active, 1))).limit(1);
+  if (!membership.length) throw new TRPCError({ code: "NOT_FOUND", message: "Provider is not available in the active branch scope" });
+}
+
+async function loadOpenEncounterInScope(db: ClinicalDb, input: { organizationId: number; jurisdictionId: number; branchId: number; encounterId: number }) {
+  const encounter = await db.select({ id: healthcareEncounters.id, patientId: healthcareEncounters.patientId, status: healthcareEncounters.status }).from(healthcareEncounters).where(and(eq(healthcareEncounters.id, input.encounterId), eq(healthcareEncounters.organizationId, input.organizationId), eq(healthcareEncounters.jurisdictionId, input.jurisdictionId), eq(healthcareEncounters.branchId, input.branchId))).limit(1);
+  if (!encounter.length) throw new TRPCError({ code: "NOT_FOUND", message: "Encounter is not available in the active scope" });
+  if (!isEncounterOpenForClinicalWork(encounter[0].status)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical work requires an arrived or in-progress encounter" });
+  return encounter[0];
+}
+
+type ClinicalAuditWriter = Pick<ClinicalDb, "select" | "insert">;
+
+async function writeClinicalAudit(db: ClinicalAuditWriter, input: { userId: number; organizationId: number; jurisdictionId: number; branchId: number; action: string; entityType: string; entityId: number }) {
+  const previous = await db.select({ recordHash: auditLogs.recordHash }).from(auditLogs).where(and(
+    eq(auditLogs.organizationId, input.organizationId),
+    eq(auditLogs.branchId, input.branchId),
+    eq(auditLogs.jurisdictionId, input.jurisdictionId),
+  )).orderBy(desc(auditLogs.id)).limit(1);
+  const previousHash = previous[0]?.recordHash ?? null;
+  const recordHash = hashAuditRecord({
+    previousHash,
+    eventType: input.action,
+    userId: input.userId,
+    organizationId: input.organizationId,
+    branchId: input.branchId,
+    jurisdictionId: input.jurisdictionId,
+    requestId: `${input.entityType}:${input.entityId}`,
+    createdAt: new Date().toISOString(),
+  });
+  await db.insert(auditLogs).values({
+    userId: input.userId,
+    organizationId: input.organizationId,
+    branchId: input.branchId,
+    jurisdictionId: input.jurisdictionId,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: String(input.entityId),
+    previousHash,
+    recordHash,
+  });
+}
+
 type AppointmentAuditWriter = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select" | "insert">;
 type AppointmentAuditAction = "healthcare_appointment_confirmed" | "healthcare_appointment_cancelled" | "healthcare_appointment_no_show" | "healthcare_appointment_checked_in" | "healthcare_appointment_completed";
+type HealthcareAuditAction = AppointmentAuditAction | "healthcare_patient_registered" | "healthcare_patients_listed";
 
 async function writeAppointmentStatusAudit(db: AppointmentAuditWriter, input: { userId: number; organizationId: number; jurisdictionId: number; branchId: number; appointmentId: number; action: AppointmentAuditAction }) {
+  return writeHealthcareAudit(db, { ...input, entityType: "healthcare_appointment", entityId: String(input.appointmentId), requestId: `healthcare-appointment:${input.appointmentId}` });
+}
+
+async function writeHealthcareAudit(db: AppointmentAuditWriter, input: { userId: number; organizationId: number; jurisdictionId: number; branchId: number; action: HealthcareAuditAction; entityType: string; entityId: string; requestId: string }) {
   const previous = await db.select({ recordHash: auditLogs.recordHash }).from(auditLogs).where(and(
     eq(auditLogs.organizationId, input.organizationId),
     eq(auditLogs.branchId, input.branchId),
@@ -93,7 +168,7 @@ async function writeAppointmentStatusAudit(db: AppointmentAuditWriter, input: { 
     organizationId: input.organizationId,
     branchId: input.branchId,
     jurisdictionId: input.jurisdictionId,
-    requestId: `healthcare-appointment:${input.appointmentId}`,
+    requestId: input.requestId,
     createdAt,
   });
   await db.insert(auditLogs).values({
@@ -102,8 +177,8 @@ async function writeAppointmentStatusAudit(db: AppointmentAuditWriter, input: { 
     branchId: input.branchId,
     jurisdictionId: input.jurisdictionId,
     action: input.action,
-    entityType: "healthcare_appointment",
-    entityId: String(input.appointmentId),
+    entityType: input.entityType,
+    entityId: input.entityId,
     previousHash,
     recordHash,
   });
@@ -130,10 +205,11 @@ export const egyptHealthcareRouter = router({
     return db.select().from(healthcareAppointments).where(and(eq(healthcareAppointments.organizationId, input.organizationId), eq(healthcareAppointments.jurisdictionId, input.jurisdictionId), eq(healthcareAppointments.branchId, input.branchId), input.status ? eq(healthcareAppointments.status, input.status) : undefined)).orderBy(desc(healthcareAppointments.scheduledAt)).limit(200);
   }),
 
-  createAppointment: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), patientId: z.number().int().positive(), facilityId: z.number().int().positive(), specialty: z.string().trim().min(2).max(120), scheduledAt: z.date() })).mutation(async ({ ctx, input }) => {
+  createAppointment: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), patientId: z.number().int().positive(), facilityId: z.number().int().positive(), clinicianUserId: z.number().int().positive().optional(), specialty: z.string().trim().min(2).max(120), scheduledAt: z.date() })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertAppointmentWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
     await assertAppointmentReferencesInScope(db, input);
+    if (input.clinicianUserId !== undefined) await assertProviderInBranch(db, input.branchId, input.clinicianUserId);
     const inserted = await db.insert(healthcareAppointments).values({ ...input, status: "requested", createdByUserId: ctx.user.id });
     return { appointmentId: Number(inserted[0].insertId), status: "requested" as const, externalScheduling: "blocked" as const };
   }),
@@ -189,21 +265,25 @@ export const egyptHealthcareRouter = router({
     return { appointmentId: noShow.id, status: "no_show" as const, externalScheduling: "blocked" as const };
   }),
 
-  checkInAppointment: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), appointmentId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+  checkInAppointment: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), appointmentId: z.number().int().positive(), encounterType: z.enum(["primary_care", "outpatient", "emergency", "inpatient", "day_surgery", "telehealth", "follow_up"]).default("outpatient"), attendingUserId: z.number().int().positive().optional(), chiefComplaint: z.string().trim().min(1).max(2000).optional() })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertAppointmentWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    const appointment = await db.select({ id: healthcareAppointments.id, status: healthcareAppointments.status }).from(healthcareAppointments).where(and(eq(healthcareAppointments.id, input.appointmentId), eq(healthcareAppointments.organizationId, input.organizationId), eq(healthcareAppointments.jurisdictionId, input.jurisdictionId), eq(healthcareAppointments.branchId, input.branchId))).limit(1);
+    const appointment = await db.select({ id: healthcareAppointments.id, status: healthcareAppointments.status, patientId: healthcareAppointments.patientId, facilityId: healthcareAppointments.facilityId, clinicianUserId: healthcareAppointments.clinicianUserId }).from(healthcareAppointments).where(and(eq(healthcareAppointments.id, input.appointmentId), eq(healthcareAppointments.organizationId, input.organizationId), eq(healthcareAppointments.jurisdictionId, input.jurisdictionId), eq(healthcareAppointments.branchId, input.branchId))).limit(1);
     if (!appointment.length) throw new TRPCError({ code: "NOT_FOUND", message: "Appointment is not available in the active scope" });
     if (appointment[0].status !== "confirmed") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Only a confirmed internal appointment can be checked in" });
+    const attendingUserId = input.attendingUserId ?? appointment[0].clinicianUserId ?? ctx.user.id;
+    if (input.attendingUserId !== undefined) await assertProviderInBranch(db, input.branchId, input.attendingUserId);
+    const chiefComplaintEncrypted = input.chiefComplaint ? encryptPatientValue(input.chiefComplaint) : null;
     const checkedIn = await db.transaction(async tx => {
       const updated = await tx.update(healthcareAppointments).set({ status: "checked_in" }).where(and(eq(healthcareAppointments.id, input.appointmentId), eq(healthcareAppointments.organizationId, input.organizationId), eq(healthcareAppointments.jurisdictionId, input.jurisdictionId), eq(healthcareAppointments.branchId, input.branchId), eq(healthcareAppointments.status, "confirmed")));
       if (updated[0].affectedRows !== 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Appointment check-in could not be completed" });
-      const checkedIn = await tx.select({ id: healthcareAppointments.id, status: healthcareAppointments.status }).from(healthcareAppointments).where(and(eq(healthcareAppointments.id, input.appointmentId), eq(healthcareAppointments.organizationId, input.organizationId), eq(healthcareAppointments.jurisdictionId, input.jurisdictionId), eq(healthcareAppointments.branchId, input.branchId))).limit(1);
-      if (!checkedIn.length || checkedIn[0].status !== "checked_in") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Appointment check-in could not be completed" });
+      const inserted = await tx.insert(healthcareEncounters).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, patientId: appointment[0].patientId, facilityId: appointment[0].facilityId, appointmentId: input.appointmentId, encounterType: input.encounterType, status: "arrived", attendingUserId, chiefComplaintEncrypted, startedAt: new Date(), createdByUserId: ctx.user.id });
+      const encounterId = Number(inserted[0].insertId);
       await writeAppointmentStatusAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, appointmentId: input.appointmentId, action: "healthcare_appointment_checked_in" });
-      return checkedIn[0];
+      await writeClinicalAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_encounter_created", entityType: "healthcare_encounter", entityId: encounterId });
+      return { encounterId };
     });
-    return { appointmentId: checkedIn.id, status: "checked_in" as const, externalScheduling: "blocked" as const };
+    return { appointmentId: input.appointmentId, status: "checked_in" as const, encounterId: checkedIn.encounterId, encounterStatus: "arrived" as const, attendingUserId, externalScheduling: "blocked" as const };
   }),
 
   completeAppointment: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), appointmentId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
@@ -226,7 +306,7 @@ export const egyptHealthcareRouter = router({
   encounters: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), status: z.enum(["scheduled", "arrived", "in_progress", "referred", "admitted", "discharged", "cancelled"]).optional() })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    return db.select({ id: healthcareEncounters.id, patientId: healthcareEncounters.patientId, facilityId: healthcareEncounters.facilityId, encounterType: healthcareEncounters.encounterType, status: healthcareEncounters.status, attendingUserId: healthcareEncounters.attendingUserId, startedAt: healthcareEncounters.startedAt, endedAt: healthcareEncounters.endedAt, createdAt: healthcareEncounters.createdAt }).from(healthcareEncounters).where(and(eq(healthcareEncounters.organizationId, input.organizationId), eq(healthcareEncounters.jurisdictionId, input.jurisdictionId), eq(healthcareEncounters.branchId, input.branchId), input.status ? eq(healthcareEncounters.status, input.status) : undefined)).orderBy(desc(healthcareEncounters.createdAt)).limit(200);
+    return db.select({ id: healthcareEncounters.id, patientId: healthcareEncounters.patientId, facilityId: healthcareEncounters.facilityId, appointmentId: healthcareEncounters.appointmentId, encounterType: healthcareEncounters.encounterType, status: healthcareEncounters.status, attendingUserId: healthcareEncounters.attendingUserId, startedAt: healthcareEncounters.startedAt, endedAt: healthcareEncounters.endedAt, createdAt: healthcareEncounters.createdAt }).from(healthcareEncounters).where(and(eq(healthcareEncounters.organizationId, input.organizationId), eq(healthcareEncounters.jurisdictionId, input.jurisdictionId), eq(healthcareEncounters.branchId, input.branchId), input.status ? eq(healthcareEncounters.status, input.status) : undefined)).orderBy(desc(healthcareEncounters.createdAt)).limit(200);
   }),
 
   claims: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), status: claimStatus.optional() })).query(async ({ ctx, input }) => {
@@ -244,17 +324,66 @@ export const egyptHealthcareRouter = router({
     return { claimId: Number(inserted[0].insertId), reused: false, externalSubmission: "blocked" as const };
   }),
 
-  patients: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+  /**
+   * Scoped patient registry list/search. Decrypted fullName is produced
+   * server-side only, after assertPatientRegistrar (org role + branch
+   * membership + Egypt jurisdiction); ciphertext/hash columns are never
+   * returned. Search matches MRN, decrypted name (Arabic/Latin folded),
+   * or exact national ID / Egyptian mobile via keyed lookup hash.
+   * Every list/search is audit-logged (count only, never the search term).
+   */
+  patients: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), search: z.string().trim().max(120).optional(), limit: z.number().int().min(1).max(200).default(200) })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
-    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    return db.select({ id: healthcarePatients.id, branchId: healthcarePatients.branchId, localMedicalRecordNumber: healthcarePatients.localMedicalRecordNumber, sex: healthcarePatients.sex, consentStatus: healthcarePatients.consentStatus, active: healthcarePatients.active, createdAt: healthcarePatients.createdAt }).from(healthcarePatients).where(and(eq(healthcarePatients.organizationId, input.organizationId), eq(healthcarePatients.jurisdictionId, input.jurisdictionId), eq(healthcarePatients.branchId, input.branchId), eq(healthcarePatients.active, 1))).orderBy(desc(healthcarePatients.updatedAt)).limit(200);
+    await assertPatientRegistrar(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const scope = and(eq(healthcarePatients.organizationId, input.organizationId), eq(healthcarePatients.jurisdictionId, input.jurisdictionId), eq(healthcarePatients.branchId, input.branchId), eq(healthcarePatients.active, 1));
+    const search = input.search?.trim() ?? "";
+    const digits = normalizeDigits(search).replace(/[\s-]/g, "");
+    const mobile = search ? normalizeEgyptianMobile(search) : null;
+    const hashFilter = /^\d{14}$/.test(digits)
+      ? inArray(healthcarePatients.nationalIdHash, patientLookupHashes("nationalId", digits))
+      : mobile ? inArray(healthcarePatients.phoneHash, patientLookupHashes("phone", mobile)) : undefined;
+    // Name search must decrypt scoped rows server-side; cap the scan and
+    // rely on MRN/national-ID/phone exact search beyond that window.
+    const scanLimit = search && !hashFilter ? 1000 : input.limit;
+    const rows = await db.select({ id: healthcarePatients.id, branchId: healthcarePatients.branchId, localMedicalRecordNumber: healthcarePatients.localMedicalRecordNumber, fullNameEncrypted: healthcarePatients.fullNameEncrypted, sex: healthcarePatients.sex, consentStatus: healthcarePatients.consentStatus, active: healthcarePatients.active, createdAt: healthcarePatients.createdAt }).from(healthcarePatients).where(hashFilter ? and(scope, hashFilter) : scope).orderBy(desc(healthcarePatients.updatedAt)).limit(scanLimit);
+    const foldedSearch = foldPatientSearchText(search);
+    const patients = rows
+      .map(row => ({ id: row.id, branchId: row.branchId, localMedicalRecordNumber: row.localMedicalRecordNumber, fullName: decryptPatientValue(row.fullNameEncrypted), sex: row.sex, consentStatus: row.consentStatus, active: row.active, createdAt: row.createdAt }))
+      .filter(patient => !search || hashFilter || patient.localMedicalRecordNumber.toUpperCase().includes(search.toUpperCase()) || (patient.fullName !== null && foldPatientSearchText(patient.fullName).includes(foldedSearch)))
+      .slice(0, input.limit);
+    await writeHealthcareAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patients_listed", entityType: "healthcare_patient", entityId: `count:${patients.length}`, requestId: `healthcare-patients-listed:${ctx.user.id}:${Date.now()}` });
+    return patients;
   }),
 
-  createPatient: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), localMedicalRecordNumber: z.string().min(2).max(80), fullName: z.string().min(2).max(200), dateOfBirth: z.string().max(40).optional(), sex: z.enum(["female", "male", "intersex", "unknown"]).default("unknown"), nationalId: z.string().max(40).optional(), phone: z.string().max(40).optional() })).mutation(async ({ ctx, input }) => {
+  createPatient: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), localMedicalRecordNumber: z.string().max(80), fullName: z.string().max(200), dateOfBirth: z.string().max(40).optional(), sex: z.enum(["female", "male", "intersex", "unknown"]).default("unknown"), nationalId: z.string().max(40).optional(), phone: z.string().max(40).optional(), consentStatus: z.enum(["pending", "granted"]).default("pending") })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
-    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    const inserted = await db.insert(healthcarePatients).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, localMedicalRecordNumber: input.localMedicalRecordNumber, fullNameEncrypted: encryptPatientValue(input.fullName), dateOfBirthEncrypted: input.dateOfBirth ? encryptPatientValue(input.dateOfBirth) : null, sex: input.sex, nationalIdHash: input.nationalId ? createHash("sha256").update(input.nationalId).digest("hex") : null, phoneHash: input.phone ? createHash("sha256").update(input.phone).digest("hex") : null, createdByUserId: ctx.user.id });
-    return { patientId: Number(inserted[0].insertId), sensitiveFields: "encrypted" as const };
+    await assertPatientRegistrar(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const validation = validatePatientRegistration(input);
+    if (!validation.ok) {
+      const code = Object.values(validation.errors)[0];
+      throw new TRPCError({ code: "BAD_REQUEST", message: `patient_registration_invalid:${code}` });
+    }
+    const value = validation.value;
+    const duplicateMrn = await db.select({ id: healthcarePatients.id }).from(healthcarePatients).where(and(eq(healthcarePatients.organizationId, input.organizationId), eq(healthcarePatients.branchId, input.branchId), eq(healthcarePatients.localMedicalRecordNumber, value.localMedicalRecordNumber))).limit(1);
+    if (duplicateMrn.length) throw new TRPCError({ code: "CONFLICT", message: "medical_record_number_exists" });
+    if (value.nationalId) {
+      const duplicateNationalId = await db.select({ id: healthcarePatients.id }).from(healthcarePatients).where(and(eq(healthcarePatients.organizationId, input.organizationId), inArray(healthcarePatients.nationalIdHash, patientLookupHashes("nationalId", value.nationalId)))).limit(1);
+      if (duplicateNationalId.length) throw new TRPCError({ code: "CONFLICT", message: "national_id_already_registered" });
+    }
+    try {
+      const patientId = await db.transaction(async tx => {
+        const inserted = await tx.insert(healthcarePatients).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, localMedicalRecordNumber: value.localMedicalRecordNumber, fullNameEncrypted: encryptPatientValue(value.fullName), dateOfBirthEncrypted: value.dateOfBirth ? encryptPatientValue(value.dateOfBirth) : null, sex: value.sex, consentStatus: value.consentStatus, nationalIdHash: value.nationalId ? patientLookupHash("nationalId", value.nationalId) : null, phoneHash: value.phone ? patientLookupHash("phone", value.phone) : null, createdByUserId: ctx.user.id });
+        const id = Number(inserted[0].insertId);
+        await writeHealthcareAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patient_registered", entityType: "healthcare_patient", entityId: String(id), requestId: `healthcare-patient:${id}` });
+        return id;
+      });
+      return { patientId, localMedicalRecordNumber: value.localMedicalRecordNumber, fullName: value.fullName, sensitiveFields: "encrypted" as const };
+    } catch (error) {
+      if (error instanceof TRPCError) throw error;
+      const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
+      if (code === "ER_DUP_ENTRY") throw new TRPCError({ code: "CONFLICT", message: "medical_record_number_exists" });
+      throw error;
+    }
   }),
 
   referrals: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive() })).query(async ({ ctx, input }) => {
@@ -283,11 +412,53 @@ export const egyptHealthcareRouter = router({
     return { admissionId: Number(inserted[0].insertId), externalAdmission: "blocked" as const };
   }),
 
-  createClinicalOrder: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), patientId: z.number().int().positive(), encounterId: z.number().int().positive(), orderType: z.enum(["lab", "radiology", "medication", "procedure", "referral"]), serviceCode: z.string().min(1).max(120) })).mutation(async ({ ctx, input }) => {
+  createClinicalOrder: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), patientId: z.number().int().positive().optional(), encounterId: z.number().int().positive(), orderType: z.enum(["lab", "radiology", "medication", "procedure", "referral"]), serviceCode: z.string().trim().min(1).max(120) })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
-    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    const inserted = await db.insert(healthcareClinicalOrders).values({ ...input, status: "requested", orderedByUserId: ctx.user.id });
-    return { orderId: Number(inserted[0].insertId), externalOrder: "blocked" as const };
+    await assertClinicalWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId, canPlaceClinicalOrder, "Clinical ordering permission denied");
+    const encounter = await loadOpenEncounterInScope(db, input);
+    if (input.patientId !== undefined && input.patientId !== encounter.patientId) throw new TRPCError({ code: "NOT_FOUND", message: "Patient does not match the encounter in the active scope" });
+    const orderId = await db.transaction(async tx => {
+      const inserted = await tx.insert(healthcareClinicalOrders).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, patientId: encounter.patientId, encounterId: input.encounterId, orderType: input.orderType, serviceCode: input.serviceCode, status: "requested", orderedByUserId: ctx.user.id });
+      const insertedId = Number(inserted[0].insertId);
+      await writeClinicalAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_clinical_order_created", entityType: "healthcare_clinical_order", entityId: insertedId });
+      return insertedId;
+    });
+    return { orderId, patientId: encounter.patientId, status: "requested" as const, externalOrder: "blocked" as const };
+  }),
+
+  recordClinicalOrderResult: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), orderId: z.number().int().positive(), result: z.string().trim().min(1).max(10000) })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertClinicalWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId, canRecordClinicalResult, "Clinical result permission denied");
+    const order = await db.select({ id: healthcareClinicalOrders.id, orderType: healthcareClinicalOrders.orderType, status: healthcareClinicalOrders.status }).from(healthcareClinicalOrders).where(and(eq(healthcareClinicalOrders.id, input.orderId), eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId))).limit(1);
+    if (!order.length) throw new TRPCError({ code: "NOT_FOUND", message: "Clinical order is not available in the active scope" });
+    if (!isResultableOrderType(order[0].orderType)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Only lab and radiology orders accept result entry" });
+    if (!canRecordResultForOrderStatus(order[0].status)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Only an outstanding clinical order can be resulted" });
+    const resultEncrypted = encryptPatientValue(input.result);
+    await db.transaction(async tx => {
+      const updated = await tx.update(healthcareClinicalOrders).set({ status: "resulted", resultEncrypted, resultedByUserId: ctx.user.id, resultedAt: new Date() }).where(and(eq(healthcareClinicalOrders.id, input.orderId), eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId), or(eq(healthcareClinicalOrders.status, "requested"), eq(healthcareClinicalOrders.status, "scheduled"), eq(healthcareClinicalOrders.status, "in_progress"))));
+      if (updated[0].affectedRows !== 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical result could not be recorded" });
+      await writeClinicalAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_clinical_order_resulted", entityType: "healthcare_clinical_order", entityId: input.orderId });
+    });
+    return { orderId: input.orderId, status: "resulted" as const, resultedByUserId: ctx.user.id, externalOrder: "blocked" as const };
+  }),
+
+  createReferral: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), encounterId: z.number().int().positive(), toBranchId: z.number().int().positive().optional(), specialty: z.string().trim().min(2).max(120), reason: z.string().trim().min(1).max(5000).optional() })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertClinicalWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId, canCreateReferral, "Referral permission denied");
+    if (!isValidReferralTargetBranch(input.branchId, input.toBranchId)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Referral target branch must differ from the originating branch" });
+    const encounter = await loadOpenEncounterInScope(db, input);
+    if (input.toBranchId !== undefined) {
+      const target = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.id, input.toBranchId), eq(branches.organizationId, input.organizationId), eq(branches.active, 1))).limit(1);
+      if (!target.length) throw new TRPCError({ code: "NOT_FOUND", message: "Referral target branch is not available in the active organization scope" });
+    }
+    const reasonEncrypted = input.reason ? encryptPatientValue(input.reason) : null;
+    const referralId = await db.transaction(async tx => {
+      const inserted = await tx.insert(healthcareReferrals).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, fromBranchId: input.branchId, toBranchId: input.toBranchId ?? null, patientId: encounter.patientId, encounterId: input.encounterId, specialty: input.specialty, reasonEncrypted, status: "requested", createdByUserId: ctx.user.id });
+      const insertedId = Number(inserted[0].insertId);
+      await writeClinicalAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_referral_created", entityType: "healthcare_referral", entityId: insertedId });
+      return insertedId;
+    });
+    return { referralId, patientId: encounter.patientId, status: "requested" as const, externalReferral: "blocked" as const };
   }),
 
   createPayerContract: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), payerCode: z.string().min(2).max(80), contractReference: z.string().min(2).max(120) })).mutation(async ({ ctx, input }) => {
@@ -332,10 +503,10 @@ export const egyptHealthcareRouter = router({
     return db.select().from(healthcareAdmissions).where(and(eq(healthcareAdmissions.organizationId, input.organizationId), eq(healthcareAdmissions.jurisdictionId, input.jurisdictionId), eq(healthcareAdmissions.branchId, input.branchId))).orderBy(desc(healthcareAdmissions.updatedAt)).limit(200);
   }),
 
-  clinicalOrders: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+  clinicalOrders: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), encounterId: z.number().int().positive().optional() })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    return db.select({ id: healthcareClinicalOrders.id, patientId: healthcareClinicalOrders.patientId, encounterId: healthcareClinicalOrders.encounterId, orderType: healthcareClinicalOrders.orderType, serviceCode: healthcareClinicalOrders.serviceCode, status: healthcareClinicalOrders.status, createdAt: healthcareClinicalOrders.createdAt }).from(healthcareClinicalOrders).where(and(eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId))).orderBy(desc(healthcareClinicalOrders.updatedAt)).limit(200);
+    return db.select({ id: healthcareClinicalOrders.id, patientId: healthcareClinicalOrders.patientId, encounterId: healthcareClinicalOrders.encounterId, orderType: healthcareClinicalOrders.orderType, serviceCode: healthcareClinicalOrders.serviceCode, status: healthcareClinicalOrders.status, orderedByUserId: healthcareClinicalOrders.orderedByUserId, resultedByUserId: healthcareClinicalOrders.resultedByUserId, resultedAt: healthcareClinicalOrders.resultedAt, createdAt: healthcareClinicalOrders.createdAt }).from(healthcareClinicalOrders).where(and(eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId), input.encounterId ? eq(healthcareClinicalOrders.encounterId, input.encounterId) : undefined)).orderBy(desc(healthcareClinicalOrders.updatedAt)).limit(200);
   }),
 
   payerContracts: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive() })).query(async ({ ctx, input }) => {
