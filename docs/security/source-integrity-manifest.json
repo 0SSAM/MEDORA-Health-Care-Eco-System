@@ -39,7 +39,7 @@
     },
     {
       "path": "server/_core/security.ts",
-      "sha256": "a4246f46444f8e2681396cd00ca4b2f67a7ca7d66cd0567d5a7d906fb7c63a02"
+      "sha256": "e72e64240651bd5f0dc8bc33ea6a1e51485b0c0a6aeff9d0ac13a3937dc51118"
     },
     {
       "path": "docs/security/screen-capture-protection.md",

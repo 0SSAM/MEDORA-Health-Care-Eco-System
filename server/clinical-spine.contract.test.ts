@@ -78,7 +78,7 @@ describe("Phase 4 clinical spine contract", () => {
     const journal = JSON.parse(await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8")) as {
       entries: Array<{ idx: number; tag: string }>;
     };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 63, tag: "0063_clinical_spine" });
+    expect(journal.entries).toContainEqual(expect.objectContaining({ idx: 63, tag: "0063_clinical_spine" }));
   });
 
   it("wires the bilingual clinical-spine UI to the new procedures", async () => {

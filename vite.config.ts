@@ -92,7 +92,9 @@ export default defineConfig(({ command }) => ({
     react(),
     tailwindcss(),
     ...(command === "serve" ? [jsxLocPlugin()] : []),
-    vitePluginManusRuntime(),
+    // Manus runtime injects a large inline script that violates the
+    // production CSP (script-src 'self') and bloats index.html; dev only.
+    ...(command === "serve" ? [vitePluginManusRuntime()] : []),
     vitePluginManusDebugCollector(),
   ],
   resolve: {

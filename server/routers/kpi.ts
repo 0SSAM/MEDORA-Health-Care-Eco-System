@@ -50,7 +50,7 @@ export const kpiRouter = router({
     const [icd] = await pool.query("SELECT COUNT(*) n FROM icd11_codes");
     const [zones] = await pool.query("SELECT COUNT(*) n FROM delivery_zones WHERE active=1");
     const [gp] = await pool.query("SELECT COUNT(*) n FROM gp_max_checkpoints");
-    const [msgs] = await pool.query("SELECT COUNT(*) n FROM channel_messages WHERE organizationId=?", [input.organizationId]);
+    const [msgs] = await pool.query("SELECT COUNT(*) n FROM whatsapp_messages WHERE organizationId=?", [input.organizationId]);
     const kpis = [
       { code: "HR_ATTENDANCE_RATE", nameAr: "معدل الحضور اليومي", nameEn: "Daily attendance rate", value: rate, target: 90, unit: "%", higherBetter: true },
       { code: "HR_LATE_RATE", nameAr: "معدل التأخير", nameEn: "Late rate", value: total > 0 ? Math.round((Number(a.late ?? 0) / total) * 1000) / 10 : 0, target: 10, unit: "%", higherBetter: false },

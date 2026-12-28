@@ -23,17 +23,25 @@ function orgId(): number {
 }
 
 async function call(path: string, body: unknown = null): Promise<any> {
-  const res = await fetch(apiUrl(`/api/trpc/${path}?batch=1`), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() },
-    body: JSON.stringify({ "0": { json: body } }),
-    credentials: "include",
-  });
+  // tRPC queries must use GET with encoded input; mutations use POST.
+  const QUERY_PATHS = new Set(["gpMax.listLayers", "gpMax.listCheckpoints", "gpMax.latestAssessment"]);
+  const res = QUERY_PATHS.has(path)
+    ? await fetch(apiUrl(`/api/trpc/${path}?batch=1&input=${encodeURIComponent(JSON.stringify({ "0": { json: body } }))}`), {
+        headers: { ...getInternalSessionHeaders() },
+        credentials: "include",
+      })
+    : await fetch(apiUrl(`/api/trpc/${path}?batch=1`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getInternalSessionHeaders() },
+        body: JSON.stringify({ "0": { json: body } }),
+        credentials: "include",
+      });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const data = await res.json();
   const item = data?.[0];
-  if (item?.error) throw new Error(item.error?.message ?? "خطأ من الخادم");
-  return item?.result?.data ?? null;
+  if (item?.error) throw new Error(item.error?.error?.json?.message ?? item.error?.json?.message ?? item.error?.message ?? "خطأ من الخادم");
+  const payload = item?.result?.data;
+  return (payload && typeof payload === "object" && "json" in payload ? payload.json : payload) ?? null;
 }
 
 const inputStyle: CSSProperties = { padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", width: "100%", background: "#fff", color: "#0f172a" };

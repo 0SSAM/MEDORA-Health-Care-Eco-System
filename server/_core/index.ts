@@ -80,7 +80,10 @@ async function startServer() {
   const scheduledCallbackRateLimit = rateLimit(scheduledCallbackRateLimitOptions);
   const apiRateLimit = rateLimit({
     windowMs: 60_000,
-    limit: 600,
+    // Workspace screens fan out into many tRPC queries and clinics share
+    // one NAT IP; 600/min broke normal use (QA 429s). Auth/upload/mutation
+    // keep their own strict limits in the security middleware.
+    limit: 3000,
     standardHeaders: "draft-8",
     legacyHeaders: false,
     message: { error: "Too many API requests" },

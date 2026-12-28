@@ -32,8 +32,6 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createConnection } from "mysql2/promise";
-import { drizzle } from "drizzle-orm/mysql2";
-import { migrate } from "drizzle-orm/mysql2/migrator";
 
 const sleep = promisify(setTimeout);
 
@@ -417,6 +415,52 @@ async function applyJurisdictionRepair(): Promise<void> {
         log(`applied jurisdiction repair: ${table}.jurisdictionId`);
       }
     }
+    // Attendance-mobile columns lived only in scripts/attendance-mobile.sql;
+    // fresh installs lack them and mobile check-in fails. Add if missing.
+    const attendanceColumns: Record<string, string> = {
+      checkInLat: "DECIMAL(9,6) NULL",
+      checkInLng: "DECIMAL(9,6) NULL",
+      checkOutLat: "DECIMAL(9,6) NULL",
+      checkOutLng: "DECIMAL(9,6) NULL",
+      deviceId: "VARCHAR(128) NULL",
+      deviceModel: "VARCHAR(80) NULL",
+      biometricMethod: "VARCHAR(40) NULL",
+      biometricVerifiedAt: "TIMESTAMP NULL",
+      geofenceStatus: "VARCHAR(20) NULL",
+      distanceMeters: "INT NULL",
+      serverReceivedAt: "TIMESTAMP NULL",
+      riskFlags: "VARCHAR(255) NULL",
+    };
+    for (const [column, definition] of Object.entries(attendanceColumns)) {
+      const [rows] = await conn.query(
+        `SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employee_attendance' AND COLUMN_NAME = ?`,
+        [column],
+      );
+      if (Number((rows as Array<{ count: number }>)[0]?.count ?? 0) !== 1) {
+        await conn.query(
+          `ALTER TABLE \`employee_attendance\` ADD \`${column}\` ${definition}`,
+        );
+        log(`applied attendance repair: employee_attendance.${column}`);
+      }
+    }
+    // delivery_drivers from migration 0060 lacks user_id/created_at that
+    // the delivery router selects/inserts.
+    const driverColumns: Record<string, string> = {
+      user_id: "INT NULL",
+      created_at: "DATETIME NULL DEFAULT CURRENT_TIMESTAMP",
+    };
+    for (const [column, definition] of Object.entries(driverColumns)) {
+      const [rows] = await conn.query(
+        `SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_drivers' AND COLUMN_NAME = ?`,
+        [column],
+      );
+      if (Number((rows as Array<{ count: number }>)[0]?.count ?? 0) !== 1) {
+        await conn.query(`ALTER TABLE \`delivery_drivers\` ADD \`${column}\` ${definition}`);
+        log(`applied delivery repair: delivery_drivers.${column}`);
+      }
+    }
   } finally {
     await conn.end();
   }
@@ -626,7 +670,10 @@ function isCreateTriggerStatement(statement: string): boolean {
   return /^CREATE\s+TRIGGER/i.test(withoutLeadingComments);
 }
 
-async function applyMigrationsTiDb(url: string): Promise<void> {
+async function applyMigrationsSplit(
+  url: string,
+  options: { skipTriggers: boolean },
+): Promise<void> {
   const journal = JSON.parse(
     fs.readFileSync(path.join(ROOT, "drizzle", "meta", "_journal.json"), "utf8"),
   ) as { entries: Array<{ tag: string }> };
@@ -637,20 +684,47 @@ async function applyMigrationsTiDb(url: string): Promise<void> {
     );
     const [rows] = await conn.query("SELECT `tag` FROM `medora_migrations`");
     const applied = new Set((rows as Array<{ tag: string }>).map((r) => r.tag));
+    if (applied.size === 0) {
+      // Existing installs migrated by Drizzle's own migrator only have
+      // `__drizzle_migrations` (one row per applied journal entry, in
+      // order). Backfill so already-applied migrations never re-run.
+      const [tables] = await conn.query(
+        "SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '__drizzle_migrations'",
+      );
+      if (Number((tables as Array<{ count: number }>)[0]?.count ?? 0) === 1) {
+        const [countRows] = await conn.query(
+          "SELECT COUNT(*) AS count FROM `__drizzle_migrations`",
+        );
+        const appliedCount = Number(
+          (countRows as Array<{ count: number }>)[0]?.count ?? 0,
+        );
+        for (const entry of journal.entries.slice(0, appliedCount)) {
+          await conn.query("INSERT IGNORE INTO `medora_migrations` (`tag`) VALUES (?)", [
+            entry.tag,
+          ]);
+          applied.add(entry.tag);
+        }
+        if (appliedCount > 0) {
+          log(`backfilled ${appliedCount} applied migrations from __drizzle_migrations`);
+        }
+      }
+    }
     for (const entry of journal.entries) {
       if (applied.has(entry.tag)) continue;
       const sql = fs.readFileSync(path.join(ROOT, "drizzle", `${entry.tag}.sql`), "utf8");
-      // TiDB rejects multi-statement queries (errno 8130): execute one
-      // statement at a time even when a breakpoint block holds several.
+      // TiDB rejects multi-statement queries (errno 8130) and mysql2
+      // without multipleStatements rejects them on plain MySQL too
+      // (errno 1064, seen on a fresh embedded install at 0061): execute
+      // one statement at a time even when a breakpoint block holds several.
       for (const statement of splitSqlStatements(sql)) {
-        if (isCreateTriggerStatement(statement)) {
+        if (options.skipTriggers && isCreateTriggerStatement(statement)) {
           warn(`TiDB: skipping unsupported CREATE TRIGGER in ${entry.tag}`);
           continue;
         }
         await conn.query(statement);
       }
       await conn.query("INSERT INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
-      log(`TiDB migration applied: ${entry.tag}`);
+      log(`migration applied: ${entry.tag}`);
     }
   } finally {
     await conn.end();
@@ -717,11 +791,10 @@ async function databaseAlreadyProvisioned(url: string): Promise<boolean> {
 async function bootstrapSchemaAndSeedData(): Promise<void> {
   const url = process.env.DATABASE_URL as string;
   log("applying database migrations…");
-  if (isTiDbDatabaseUrl(url)) {
-    await applyMigrationsTiDb(url);
-  } else {
-    await migrate(drizzle(url), { migrationsFolder: path.join(ROOT, "drizzle") });
-  }
+  // Always use the split-statement migrator: Drizzle's migrator sends each
+  // breakpoint block as one query, and blocks holding several statements
+  // (0059, 0061, ...) fail on a fresh MySQL install (errno 1064).
+  await applyMigrationsSplit(url, { skipTriggers: isTiDbDatabaseUrl(url) });
   await applyJurisdictionRepair();
   await deactivateDemoCredentials(url);
 
