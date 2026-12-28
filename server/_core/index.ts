@@ -24,6 +24,8 @@ import { scheduledCallbackRateLimitOptions } from "./scheduled-rate-limit";
 import { webhookRouter } from "../channels/webhooks";
 import { whatsappWebhookRouter } from "../whatsapp/webhook";
 import { startWhatsAppScheduler } from "../whatsapp/service";
+import { startBackupScheduler } from "../backup/encrypted-backup";
+import { getDb } from "../db";
 
 const serverStartedAt = Date.now();
 
@@ -145,6 +147,9 @@ async function startServer() {
     console.log(`Server running on http://localhost:${port}/`);
     startBetterStackHeartbeat();
     startWhatsAppScheduler();
+    // Encrypted backups: in-process scheduler (Render has no Forge cron).
+    // Fail-closed + honest log line when key/storage env vars are missing.
+    startBackupScheduler(getDb);
   });
 }
 

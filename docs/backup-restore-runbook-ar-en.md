@@ -2,6 +2,8 @@
 
 ## النسخ الاحتياطي والاستعادة — Arabic / English
 
+> Implementation (AES-256-GCM V2 envelope, scheduler, restore drill, env vars): `docs/encrypted-backup-restore-ar-en.md`. التنفيذ الفعلي ومتغيرات البيئة وتجربة الاستعادة في ذلك المستند.
+
 ### مبادئ إلزامية | Mandatory principles
 
 - لا تُخزّن مفاتيح التشفير داخل النسخة نفسها أو داخل المستودع.

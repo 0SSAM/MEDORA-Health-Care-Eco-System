@@ -51,3 +51,21 @@ services:
         sync: false
       - key: WHATSAPP_REMINDER_OFFSETS_HOURS
         value: "24,2"
+      # Encrypted scheduled backups (docs/encrypted-backup-restore-ar-en.md).
+      # Key: 32 bytes base64/hex, e.g. `openssl rand -base64 32`, set in the
+      # dashboard only and keep an offline copy — losing it makes backups
+      # unrecoverable. Without it backups fail closed (no plaintext).
+      - key: MEDORA_BACKUP_ENCRYPTION_KEY
+        sync: false
+      # Private S3-compatible bucket for backup envelopes (Render disk is
+      # ephemeral, so local fallback is not durable here).
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto

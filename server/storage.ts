@@ -10,6 +10,7 @@
  * characters, and a bounded length.
  */
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -117,6 +118,21 @@ export async function storageGetSignedUrl(
     Key: key,
   });
   return getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+}
+
+/** Delete a stored object (backup retention). Fail-closed like the rest. */
+export async function storageDelete(key: string): Promise<void> {
+  if (!isSafeKey(key)) {
+    throw new Error("Invalid storage key");
+  }
+  if (!s3Configured()) {
+    throw new Error(
+      "Object storage is not configured (S3_ENDPOINT, S3_BUCKET_NAME, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY)"
+    );
+  }
+  await getS3Client().send(
+    new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET_NAME as string, Key: key })
+  );
 }
 
 export const storageInternals = { isSafeKey, s3Configured };

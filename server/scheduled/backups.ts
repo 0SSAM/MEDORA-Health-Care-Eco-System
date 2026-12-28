@@ -1,12 +1,16 @@
 import { and, eq } from "drizzle-orm";
-import { createHash } from "crypto";
 import type { Request, Response } from "express";
-import { backupPolicies, backupRuns } from "../../drizzle/schema";
+import { backupPolicies } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { sdk } from "../_core/sdk";
-import { storagePut } from "../storage";
-import { buildScopedManifest } from "../routers/backup";
+import { executeBackupRun } from "../backup/encrypted-backup";
 
+/**
+ * Heartbeat callback (Manus Forge deployments). On Render there is no
+ * Forge, so the in-process scheduler in server/backup/encrypted-backup.ts
+ * is the mechanism that actually runs; both share executeBackupRun, which
+ * produces the AES-256-GCM envelope and records its sha256 + record count.
+ */
 export async function backupHandler(req: Request, res: Response) {
   try {
     const user = await sdk.authenticateRequest(req);
@@ -18,22 +22,11 @@ export async function backupHandler(req: Request, res: Response) {
     if (!policy) return res.json({ ok: true, skipped: "orphan" });
     const minuteKey = new Date().toISOString().slice(0, 16);
     const idempotencyKey = `${taskUid}:${minuteKey}`;
-    const existing = (await db.select().from(backupRuns).where(and(eq(backupRuns.policyId, policy.id), eq(backupRuns.idempotencyKey, idempotencyKey))).limit(1))[0];
-    if (existing) return res.json({ ok: true, skipped: "duplicate", runId: existing.id, status: existing.status });
-    const inserted = await db.insert(backupRuns).values({ policyId: policy.id, organizationId: policy.organizationId, branchId: policy.branchId, taskUid, idempotencyKey, status: "running", startedAt: new Date() });
-    const runId = Number(inserted[0].insertId);
     try {
-      const manifest = await buildScopedManifest(db, policy.organizationId, policy.branchId);
-      const bytes = Buffer.from(JSON.stringify(manifest));
-      const manifestSha256 = createHash("sha256").update(bytes).digest("hex");
-      const key = `${policy.storagePrefix ?? `backups/org-${policy.organizationId}`}/run-${runId}-${manifestSha256.slice(0, 16)}.json`;
-      const stored = await storagePut(key, bytes, "application/json");
-      const recordCount = Object.values(manifest.coverage).reduce((sum, value) => sum + Number(value), 0);
-      await db.update(backupRuns).set({ status: "verified", manifestKey: stored.key, manifestSha256, recordCount, completedAt: new Date() }).where(eq(backupRuns.id, runId));
-      return res.json({ ok: true, runId, status: "verified", manifestSha256, recordCount });
+      const result = await executeBackupRun(db, policy, { idempotencyKey, taskUid, trigger: "heartbeat" });
+      return res.json({ ok: true, runId: result.id, status: result.status, manifestSha256: result.manifestSha256, recordCount: result.recordCount, duplicate: result.duplicate });
     } catch (error) {
-      await db.update(backupRuns).set({ status: "failed", errorCode: error instanceof Error ? error.message.slice(0, 80) : "backup-failed", completedAt: new Date() }).where(eq(backupRuns.id, runId));
-      return res.status(500).json({ ok: false, error: "backup-failed", runId });
+      return res.status(500).json({ ok: false, error: error instanceof Error ? error.message.slice(0, 80) : "backup-failed" });
     }
   } catch {
     return res.status(500).json({ error: "backup-transport-failed" });

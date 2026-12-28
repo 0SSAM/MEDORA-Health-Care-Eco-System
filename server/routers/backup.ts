@@ -6,8 +6,23 @@ import { protectedProcedure, router } from "../_core/trpc";
 import { createHeartbeatJob } from "../_core/heartbeat";
 import { COOKIE_NAME } from "@shared/const";
 import { getDb } from "../db";
-import { storageGetSignedUrl, storagePut } from "../storage";
-import { backupPolicies, backupRuns, branches, organizations, products, inventoryBatches, sales, purchaseOrders, auditLogs, organizationMemberships } from "../../drizzle/schema";
+import { storageGetSignedUrl } from "../storage";
+import { backupPolicies, backupRuns, branches, organizationMemberships } from "../../drizzle/schema";
+import {
+  backupEncryptionStatus,
+  backupSchedulerEnabled,
+  backupStorageGet,
+  backupStorageMode,
+  decryptBackupEnvelope,
+  executeBackupRun,
+  exportCoreTables,
+  isBackupAdmin,
+  parseBackupKey,
+  recordBackupAudit,
+  runRestoreDrill,
+  sidecarKey,
+  BACKUP_KEY_ENV,
+} from "../backup/encrypted-backup";
 
 const scopeInput = z.object({ organizationId: z.number().int().positive(), branchId: z.number().int().positive().nullable().optional() });
 
@@ -41,13 +56,16 @@ const backupCronSchema = z.string().trim().min(9).max(64).superRefine((value, co
   if (issue) context.addIssue({ code: z.ZodIssueCode.custom, message: issue });
 });
 
+/**
+ * Backups export patient/sales/audit data: platform admin or organization
+ * owner/org_admin only. Plain membership is never enough.
+ */
 async function assertScope(userId: number, role: string, organizationId: number, branchId?: number | null) {
   const db = await getDb();
   if (!db) throw new Error("database-unavailable");
   if (role !== "admin") {
-    // Backups export sales/audit data: membership alone is not enough.
     const membership = await db.select({ id: organizationMemberships.id, organizationRole: organizationMemberships.organizationRole }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userId, userId), eq(organizationMemberships.active, 1))).limit(1);
-    if (!membership.length || !["owner", "org_admin"].includes(membership[0].organizationRole)) throw new Error("scope-forbidden");
+    if (!membership.length || !isBackupAdmin(role, membership[0].organizationRole)) throw new Error("scope-forbidden");
   }
   if (branchId) {
     const branch = await db.select({ id: branches.id }).from(branches).where(and(eq(branches.id, branchId), eq(branches.organizationId, organizationId), eq(branches.active, 1))).limit(1);
@@ -56,6 +74,7 @@ async function assertScope(userId: number, role: string, organizationId: number,
   return db;
 }
 
+/** Legacy V1 plaintext manifest verification (read-only, pre-encryption runs). */
 export function verifyScopedManifest(bytes: Buffer, expectedSha256: string, organizationId: number, branchId?: number | null) {
   const actualSha256 = createHash("sha256").update(bytes).digest("hex");
   if (actualSha256 !== expectedSha256) throw new Error("backup-integrity-mismatch");
@@ -68,23 +87,39 @@ export function verifyScopedManifest(bytes: Buffer, expectedSha256: string, orga
   return { format: manifest.format, scope: manifest.scope, recordCount: Object.values(manifest.data ?? {}).reduce<number>((sum, value) => sum + (Array.isArray(value) ? value.length : 0), 0), sha256: actualSha256 };
 }
 
+/**
+ * @deprecated V1 shape kept for contract compatibility. New runs use the
+ * encrypted V2 envelope (executeBackupRun); this builder is no longer used
+ * to store anything and no longer truncates silently.
+ */
 export async function buildScopedManifest(db: any, organizationId: number, branchId?: number | null) {
-  const organization = await db.select().from(organizations).where(eq(organizations.id, organizationId)).limit(1);
-  const branchRows = branchId
-    ? await db.select().from(branches).where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId))).limit(100)
-    : await db.select().from(branches).where(eq(branches.organizationId, organizationId)).limit(500);
-  const productRows = await db.select().from(products).where(eq(products.organizationId, organizationId)).limit(5000);
-  const inventoryRows = branchId
-    ? await db.select().from(inventoryBatches).where(and(eq(inventoryBatches.organizationId, organizationId), eq(inventoryBatches.branchId, branchId))).limit(10000)
-    : await db.select().from(inventoryBatches).where(eq(inventoryBatches.organizationId, organizationId)).limit(10000);
-  const salesRows = branchId
-    ? await db.select().from(sales).where(and(eq(sales.organizationId, organizationId), eq(sales.branchId, branchId))).limit(10000)
-    : await db.select().from(sales).where(eq(sales.organizationId, organizationId)).limit(10000);
-  const purchaseRows = await db.select().from(purchaseOrders).where(eq(purchaseOrders.organizationId, organizationId)).limit(10000);
-  const auditRows = branchId
-    ? await db.select().from(auditLogs).where(and(eq(auditLogs.organizationId, organizationId), eq(auditLogs.branchId, branchId))).orderBy(desc(auditLogs.createdAt)).limit(20000)
-    : await db.select().from(auditLogs).where(eq(auditLogs.organizationId, organizationId)).orderBy(desc(auditLogs.createdAt)).limit(20000);
-  return { format: "MEDORA-SCOPED-BACKUP-V1", generatedAt: new Date().toISOString(), scope: { organizationId, branchId: branchId ?? null }, coverage: { organizations: organization.length, branches: branchRows.length, products: productRows.length, inventoryBatches: inventoryRows.length, sales: salesRows.length, purchaseOrders: purchaseRows.length, auditLogs: auditRows.length }, data: { organization, branches: branchRows, products: productRows, inventoryBatches: inventoryRows, sales: salesRows, purchaseOrders: purchaseRows, auditLogs: auditRows } };
+  const payload = await exportCoreTables(db, { organizationId, branchId: branchId ?? null });
+  const data = {
+    organization: payload.tables.organization ?? [],
+    branches: payload.tables.branches ?? [],
+    products: payload.tables.products ?? [],
+    inventoryBatches: payload.tables.inventoryBatches ?? [],
+    sales: payload.tables.sales ?? [],
+    purchaseOrders: payload.tables.purchaseOrders ?? [],
+    auditLogs: payload.tables.auditLogs ?? [],
+  };
+  return {
+    format: "MEDORA-SCOPED-BACKUP-V1",
+    generatedAt: payload.generatedAt,
+    scope: payload.scope,
+    coverage: Object.fromEntries(Object.entries(data).map(([name, rows]) => [name, rows.length])),
+    data,
+  };
+}
+
+async function loadRunForAdmin(ctx: { user: { id: number; role: string } }, runId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("database-unavailable");
+  const rows = await db.select().from(backupRuns).where(eq(backupRuns.id, runId)).limit(1);
+  const run = rows[0];
+  if (!run) throw new Error("backup-run-not-found");
+  await assertScope(ctx.user.id, ctx.user.role, run.organizationId, run.branchId);
+  return { db, run };
 }
 
 export const backupRouter = router({
@@ -96,39 +131,95 @@ export const backupRouter = router({
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
     return db.select().from(backupRuns).where(and(eq(backupRuns.organizationId, input.organizationId), input.branchId ? eq(backupRuns.branchId, input.branchId) : undefined)).orderBy(desc(backupRuns.createdAt)).limit(100);
   }),
+  /**
+   * Honest activation status for the admin UI: whether encryption and
+   * storage are actually configured, scheduler state, last run/success and
+   * its size. Never returns key material or row data.
+   */
+  status: protectedProcedure.input(scopeInput).query(async ({ ctx, input }) => {
+    const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
+    const encryption = backupEncryptionStatus();
+    const storageMode = backupStorageMode();
+    const runs = await db.select().from(backupRuns).where(and(eq(backupRuns.organizationId, input.organizationId), input.branchId ? eq(backupRuns.branchId, input.branchId) : undefined)).orderBy(desc(backupRuns.id)).limit(50);
+    const lastRun = runs[0] ?? null;
+    const lastSuccess = runs.find(run => run.status === "verified" && run.manifestKey) ?? null;
+    let lastSuccessSizeBytes: number | null = null;
+    if (lastSuccess?.manifestKey) {
+      try {
+        const sidecar = JSON.parse((await backupStorageGet(sidecarKey(lastSuccess.manifestKey))).toString("utf8")) as { sizeBytes?: number };
+        lastSuccessSizeBytes = typeof sidecar.sizeBytes === "number" ? sidecar.sizeBytes : null;
+      } catch {
+        lastSuccessSizeBytes = null;
+      }
+    }
+    return {
+      encryption: { configured: encryption.configured, valid: encryption.valid, reason: encryption.reason, keyEnvName: BACKUP_KEY_ENV },
+      storageMode,
+      schedulerEnabled: backupSchedulerEnabled(),
+      ready: encryption.valid && storageMode !== "none",
+      lastRun: lastRun ? { id: lastRun.id, status: lastRun.status, errorCode: lastRun.errorCode, recordCount: lastRun.recordCount, startedAt: lastRun.startedAt, completedAt: lastRun.completedAt } : null,
+      lastSuccess: lastSuccess ? { id: lastSuccess.id, recordCount: lastSuccess.recordCount, completedAt: lastSuccess.completedAt, sizeBytes: lastSuccessSizeBytes, manifestSha256: lastSuccess.manifestSha256 } : null,
+    };
+  }),
   createPolicy: protectedProcedure.input(z.object({ ...scopeInput.shape, name: z.string().trim().min(3).max(160), destinationType: z.enum(["online", "offline_export"]), cronExpression: backupCronSchema, retentionDays: z.number().int().min(1).max(3650).default(30), encryptionMode: z.enum(["platform_managed", "customer_key_required"]).default("platform_managed") })).mutation(async ({ ctx, input }) => {
     const db = await assertScope(ctx.user.id, ctx.user.role, input.organizationId, input.branchId);
     const result = await db.insert(backupPolicies).values({ organizationId: input.organizationId, branchId: input.branchId ?? null, name: input.name, destinationType: input.destinationType, cronExpression: input.cronExpression, retentionDays: input.retentionDays, encryptionMode: input.encryptionMode, createdByUserId: ctx.user.id });
     const policyId = Number(result[0].insertId);
-    const sessionToken = parseCookie(ctx.req.headers.cookie ?? "")[COOKIE_NAME] ?? "";
-    const job = await createHeartbeatJob({ name: `medora-backup-${policyId}`, cron: input.cronExpression, path: "/api/scheduled/backup", payload: { policyId }, description: `MEDORA backup policy ${policyId}` }, sessionToken);
-    await db.update(backupPolicies).set({ scheduleCronTaskUid: job.taskUid }).where(eq(backupPolicies.id, policyId));
-    return { policyId, taskUid: job.taskUid, nextExecutionAt: job.nextExecutionAt ?? null };
+    // The Manus Forge heartbeat does not exist on Render: registration is
+    // best-effort and the in-process scheduler is the real mechanism there.
+    // A heartbeat failure must not orphan or fail the policy.
+    let taskUid: string | null = null;
+    let nextExecutionAt: string | null = null;
+    try {
+      const sessionToken = parseCookie(ctx.req.headers.cookie ?? "")[COOKIE_NAME] ?? "";
+      const job = await createHeartbeatJob({ name: `medora-backup-${policyId}`, cron: input.cronExpression, path: "/api/scheduled/backup", payload: { policyId }, description: `MEDORA backup policy ${policyId}` }, sessionToken);
+      taskUid = job.taskUid;
+      nextExecutionAt = job.nextExecutionAt ?? null;
+      await db.update(backupPolicies).set({ scheduleCronTaskUid: job.taskUid }).where(eq(backupPolicies.id, policyId));
+    } catch {
+      taskUid = null;
+    }
+    await recordBackupAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, branchId: input.branchId ?? null, action: "backup_policy_created", entityId: `policy:${policyId}` });
+    return { policyId, taskUid, nextExecutionAt, scheduler: taskUid ? ("heartbeat" as const) : ("in-process" as const) };
   }),
   requestOfflineExportUrl: protectedProcedure.input(z.object({ runId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
-    const db = await getDb();
-    if (!db) throw new Error("database-unavailable");
-    const runs = await db.select().from(backupRuns).where(eq(backupRuns.id, input.runId)).limit(1);
-    const run = runs[0];
-    if (!run || run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("offline-export-not-available");
+    const { db, run } = await loadRunForAdmin(ctx, input.runId);
+    if (run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("offline-export-not-available");
     const policies = await db.select().from(backupPolicies).where(eq(backupPolicies.id, run.policyId)).limit(1);
     const policy = policies[0];
     if (!policy || policy.destinationType !== "offline_export" || policy.organizationId !== run.organizationId || (policy.branchId ?? null) !== (run.branchId ?? null)) throw new Error("offline-export-policy-mismatch");
-    await assertScope(ctx.user.id, ctx.user.role, run.organizationId, run.branchId);
-    return { url: await storageGetSignedUrl(run.manifestKey), sha256: run.manifestSha256, recordCount: run.recordCount };
+    if (backupStorageMode() !== "s3") throw new Error("offline-export-requires-s3-storage");
+    await recordBackupAudit(db, { userId: ctx.user.id, organizationId: run.organizationId, branchId: run.branchId, action: "backup_offline_export_url_issued", entityId: `run:${run.id}` });
+    // The downloaded object is the AES-256-GCM envelope, never plaintext.
+    return { url: await storageGetSignedUrl(run.manifestKey), sha256: run.manifestSha256, recordCount: run.recordCount, encrypted: true as const };
   }),
   verifyRun: protectedProcedure.input(z.object({ runId: z.number().int().positive() })).query(async ({ ctx, input }) => {
-    const db = await getDb();
-    if (!db) throw new Error("database-unavailable");
-    const rows = await db.select().from(backupRuns).where(eq(backupRuns.id, input.runId)).limit(1);
-    const run = rows[0];
-    if (!run || !run.manifestKey || !run.manifestSha256) throw new Error("backup-run-not-verifiable");
-    await assertScope(ctx.user.id, ctx.user.role, run.organizationId, run.branchId);
-    const signedUrl = await storageGetSignedUrl(run.manifestKey);
-    const response = await fetch(signedUrl);
-    if (!response.ok) throw new Error("backup-manifest-unavailable");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    return verifyScopedManifest(bytes, run.manifestSha256, run.organizationId, run.branchId);
+    const { run } = await loadRunForAdmin(ctx, input.runId);
+    if (!run.manifestKey || !run.manifestSha256) throw new Error("backup-run-not-verifiable");
+    const bytes = await backupStorageGet(run.manifestKey);
+    const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+    if (actualSha256 !== run.manifestSha256) throw new Error("backup-integrity-mismatch");
+    if (run.manifestKey.endsWith(".medora-backup")) {
+      const key = parseBackupKey(process.env[BACKUP_KEY_ENV]);
+      if (!key) throw new Error(backupEncryptionStatus().reason ?? "backup-encryption-key-missing");
+      const { manifest } = decryptBackupEnvelope(bytes, key);
+      if (manifest.scope.organizationId !== run.organizationId || (manifest.scope.branchId ?? null) !== (run.branchId ?? null)) throw new Error("backup-scope-mismatch");
+      return { format: manifest.format, scope: manifest.scope, recordCount: manifest.totalRecords, sha256: actualSha256, sizeBytes: bytes.length, tables: manifest.tables };
+    }
+    const legacy = verifyScopedManifest(bytes, run.manifestSha256, run.organizationId, run.branchId);
+    return { ...legacy, sizeBytes: bytes.length, tables: [] as { name: string; count: number; sha256: string }[] };
+  }),
+  /**
+   * Restore drill — dry-run only. The literal mode is required so no caller
+   * can mistake this for a live restore; there is deliberately no API that
+   * overwrites live data. A real restore follows the runbook with a
+   * separate explicit flag outside this endpoint.
+   */
+  restoreDrill: protectedProcedure.input(z.object({ runId: z.number().int().positive(), mode: z.literal("dry-run") })).mutation(async ({ ctx, input }) => {
+    const { db, run } = await loadRunForAdmin(ctx, input.runId);
+    if (run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("backup-run-not-verifiable");
+    if (!run.manifestKey.endsWith(".medora-backup")) throw new Error("backup-restore-drill-requires-encrypted-v2");
+    return runRestoreDrill(db, { id: run.id, organizationId: run.organizationId, branchId: run.branchId, manifestKey: run.manifestKey, manifestSha256: run.manifestSha256 }, ctx.user.id);
   }),
   runNow: protectedProcedure.input(z.object({ policyId: z.number().int().positive(), idempotencyKey: z.string().trim().min(8).max(160) })).mutation(async ({ ctx, input }) => {
     const db = await getDb();
@@ -137,22 +228,6 @@ export const backupRouter = router({
     const policy = policies[0];
     if (!policy) throw new Error("policy-not-found");
     await assertScope(ctx.user.id, ctx.user.role, policy.organizationId, policy.branchId);
-    const existing = await db.select().from(backupRuns).where(and(eq(backupRuns.policyId, policy.id), eq(backupRuns.idempotencyKey, input.idempotencyKey))).limit(1);
-    if (existing[0]) return existing[0];
-    const inserted = await db.insert(backupRuns).values({ policyId: policy.id, organizationId: policy.organizationId, branchId: policy.branchId, idempotencyKey: input.idempotencyKey, status: "running", startedAt: new Date() });
-    const runId = Number(inserted[0].insertId);
-    try {
-      const manifest = await buildScopedManifest(db, policy.organizationId, policy.branchId);
-      const bytes = Buffer.from(JSON.stringify(manifest));
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const key = `${policy.storagePrefix ?? `backups/org-${policy.organizationId}`}/run-${runId}-${sha256.slice(0, 16)}.json`;
-      const stored = await storagePut(key, bytes, "application/json");
-      const recordCount = Object.values(manifest.coverage).reduce((sum, value) => sum + Number(value), 0);
-      await db.update(backupRuns).set({ status: "verified", manifestKey: stored.key, manifestSha256: sha256, recordCount, completedAt: new Date() }).where(eq(backupRuns.id, runId));
-      return { id: runId, status: "verified" as const, manifestKey: stored.key, manifestSha256: sha256, recordCount };
-    } catch (error) {
-      await db.update(backupRuns).set({ status: "failed", errorCode: error instanceof Error ? error.message.slice(0, 80) : "backup-failed", completedAt: new Date() }).where(eq(backupRuns.id, runId));
-      throw error;
-    }
+    return executeBackupRun(db, policy, { idempotencyKey: input.idempotencyKey, actorUserId: ctx.user.id, trigger: "manual" });
   }),
 });
