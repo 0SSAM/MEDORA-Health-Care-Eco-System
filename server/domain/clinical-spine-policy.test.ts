@@ -4,6 +4,8 @@ import {
   canPlaceClinicalOrder,
   canRecordClinicalResult,
   canRecordResultForOrderStatus,
+  canViewClinicalResult,
+  canViewResultForOrderStatus,
   isEncounterOpenForClinicalWork,
   isResultableOrderType,
   isValidReferralTargetBranch,
@@ -27,6 +29,22 @@ describe("clinical spine policy", () => {
     }
     for (const role of ["compliance_officer", "operations_manager", "auditor", null, undefined]) {
       expect(canRecordClinicalResult(role)).toBe(false);
+    }
+  });
+
+  it("lets clinical and compliance roles view results but not auditors or operations roles", () => {
+    for (const role of ["owner", "org_admin", "clinical_lead", "compliance_officer", "staff"]) {
+      expect(canViewClinicalResult(role)).toBe(true);
+    }
+    for (const role of ["operations_manager", "auditor", null, undefined, ""]) {
+      expect(canViewClinicalResult(role)).toBe(false);
+    }
+  });
+
+  it("only allows viewing a result once the order is resulted", () => {
+    expect(canViewResultForOrderStatus("resulted")).toBe(true);
+    for (const status of ["requested", "scheduled", "in_progress", "cancelled"] as const) {
+      expect(canViewResultForOrderStatus(status)).toBe(false);
     }
   });
 

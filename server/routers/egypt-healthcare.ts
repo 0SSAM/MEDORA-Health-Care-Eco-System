@@ -6,8 +6,8 @@ import { getDb } from "../db";
 import { auditLogs, branches, branchJurisdictions, branchUsers, healthcareAdmissions, healthcareAppointments, healthcareBeds, healthcareClinicalOrders, healthcareEncounters, healthcareFacilities, healthcarePatients, healthcareReferrals, hospitalBillingAccounts, insuranceAppeals, insuranceClaims, insuranceMembers, insurancePayerContracts, insurancePreauthorizations, insuranceRemittances, gaharReadinessProfiles, gaharCriteria, gaharEvidence, gaharCorrectiveActions, gaharQualityIndicators, jurisdictionProfiles, organizationMemberships } from "../../drizzle/schema";
 import { hashAuditRecord } from "../domain/internal-auth";
 import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes } from "../domain/patient-registration";
-import { foldPatientSearchText, normalizeDigits, normalizeEgyptianMobile, validatePatientRegistration } from "../../shared/patient-registration";
-import { canCreateReferral, canPlaceClinicalOrder, canRecordClinicalResult, canRecordResultForOrderStatus, isEncounterOpenForClinicalWork, isResultableOrderType, isValidReferralTargetBranch } from "../domain/clinical-spine-policy";
+import { matchesPatientSearch, normalizeDigits, normalizeEgyptianMobile, validatePatientRegistration } from "../../shared/patient-registration";
+import { canCreateReferral, canPlaceClinicalOrder, canRecordClinicalResult, canRecordResultForOrderStatus, canViewClinicalResult, canViewResultForOrderStatus, isEncounterOpenForClinicalWork, isResultableOrderType, isValidReferralTargetBranch } from "../domain/clinical-spine-policy";
 
 const facilityType = z.enum(["government_hospital", "private_hospital", "primary_care", "laboratory", "radiology", "rehabilitation"]);
 const claimStatus = z.enum(["draft", "ready", "submitted", "received", "under_review", "approved", "partially_approved", "rejected", "appealed", "paid", "reconciled", "cancelled"]);
@@ -328,8 +328,9 @@ export const egyptHealthcareRouter = router({
    * Scoped patient registry list/search. Decrypted fullName is produced
    * server-side only, after assertPatientRegistrar (org role + branch
    * membership + Egypt jurisdiction); ciphertext/hash columns are never
-   * returned. Search matches MRN, decrypted name (Arabic/Latin folded),
-   * or exact national ID / Egyptian mobile via keyed lookup hash.
+   * returned. Search is tokenized: every token must match the MRN or the
+   * decrypted name (Arabic/Latin folded), in any word order; exact national
+   * ID / Egyptian mobile search uses the keyed lookup hash instead.
    * Every list/search is audit-logged (count only, never the search term).
    */
   patients: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), search: z.string().trim().max(120).optional(), limit: z.number().int().min(1).max(200).default(200) })).query(async ({ ctx, input }) => {
@@ -346,10 +347,9 @@ export const egyptHealthcareRouter = router({
     // rely on MRN/national-ID/phone exact search beyond that window.
     const scanLimit = search && !hashFilter ? 1000 : input.limit;
     const rows = await db.select({ id: healthcarePatients.id, branchId: healthcarePatients.branchId, localMedicalRecordNumber: healthcarePatients.localMedicalRecordNumber, fullNameEncrypted: healthcarePatients.fullNameEncrypted, sex: healthcarePatients.sex, consentStatus: healthcarePatients.consentStatus, active: healthcarePatients.active, createdAt: healthcarePatients.createdAt }).from(healthcarePatients).where(hashFilter ? and(scope, hashFilter) : scope).orderBy(desc(healthcarePatients.updatedAt)).limit(scanLimit);
-    const foldedSearch = foldPatientSearchText(search);
     const patients = rows
       .map(row => ({ id: row.id, branchId: row.branchId, localMedicalRecordNumber: row.localMedicalRecordNumber, fullName: decryptPatientValue(row.fullNameEncrypted), sex: row.sex, consentStatus: row.consentStatus, active: row.active, createdAt: row.createdAt }))
-      .filter(patient => !search || hashFilter || patient.localMedicalRecordNumber.toUpperCase().includes(search.toUpperCase()) || (patient.fullName !== null && foldPatientSearchText(patient.fullName).includes(foldedSearch)))
+      .filter(patient => !search || hashFilter || matchesPatientSearch(patient.fullName, patient.localMedicalRecordNumber, search))
       .slice(0, input.limit);
     await writeHealthcareAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patients_listed", entityType: "healthcare_patient", entityId: `count:${patients.length}`, requestId: `healthcare-patients-listed:${ctx.user.id}:${Date.now()}` });
     return patients;
@@ -507,6 +507,25 @@ export const egyptHealthcareRouter = router({
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
     return db.select({ id: healthcareClinicalOrders.id, patientId: healthcareClinicalOrders.patientId, encounterId: healthcareClinicalOrders.encounterId, orderType: healthcareClinicalOrders.orderType, serviceCode: healthcareClinicalOrders.serviceCode, status: healthcareClinicalOrders.status, orderedByUserId: healthcareClinicalOrders.orderedByUserId, resultedByUserId: healthcareClinicalOrders.resultedByUserId, resultedAt: healthcareClinicalOrders.resultedAt, createdAt: healthcareClinicalOrders.createdAt }).from(healthcareClinicalOrders).where(and(eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId), input.encounterId ? eq(healthcareClinicalOrders.encounterId, input.encounterId) : undefined)).orderBy(desc(healthcareClinicalOrders.updatedAt)).limit(200);
+  }),
+
+  /**
+   * Decrypted lab/radiology result for one resulted order. The clinicalOrders
+   * list never returns the encrypted result; this scoped, role-gated query is
+   * the only read path, and every successful view is audit-logged.
+   */
+  clinicalOrderResult: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), orderId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertClinicalWriter(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId, canViewClinicalResult, "Clinical result view permission denied");
+    const order = await db.select({ id: healthcareClinicalOrders.id, orderType: healthcareClinicalOrders.orderType, serviceCode: healthcareClinicalOrders.serviceCode, status: healthcareClinicalOrders.status, resultEncrypted: healthcareClinicalOrders.resultEncrypted, resultedAt: healthcareClinicalOrders.resultedAt, resultedByUserId: healthcareClinicalOrders.resultedByUserId }).from(healthcareClinicalOrders).where(and(eq(healthcareClinicalOrders.id, input.orderId), eq(healthcareClinicalOrders.organizationId, input.organizationId), eq(healthcareClinicalOrders.jurisdictionId, input.jurisdictionId), eq(healthcareClinicalOrders.branchId, input.branchId))).limit(1);
+    if (!order.length) throw new TRPCError({ code: "NOT_FOUND", message: "Clinical order is not available in the active scope" });
+    if (!isResultableOrderType(order[0].orderType)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Only lab and radiology orders have viewable results" });
+    if (!canViewResultForOrderStatus(order[0].status)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical result is not available until the order is resulted" });
+    if (!order[0].resultEncrypted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical result is unavailable" });
+    const result = decryptPatientValue(order[0].resultEncrypted);
+    if (result === null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical result is unavailable" });
+    await writeClinicalAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_clinical_order_result_viewed", entityType: "healthcare_clinical_order", entityId: input.orderId });
+    return { orderId: order[0].id, orderType: order[0].orderType, serviceCode: order[0].serviceCode, status: order[0].status, result, resultedAt: order[0].resultedAt, resultedByUserId: order[0].resultedByUserId };
   }),
 
   payerContracts: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive() })).query(async ({ ctx, input }) => {

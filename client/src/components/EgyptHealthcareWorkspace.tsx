@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { useLocalization } from "@/contexts/LocalizationContext";
 import { hasOrganizationBranchJurisdictionScope } from "@/lib/scope";
 import { trpc } from "@/lib/trpc";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PATIENT_REGISTRATION_MESSAGES, validatePatientRegistration, type PatientConsentStatus, type PatientSex } from "@shared/patient-registration";
 
 type EgyptHealthcareWorkspaceProps = {
@@ -54,8 +54,8 @@ export function EgyptHealthcareWorkspace({ organizationId, branchId, jurisdictio
     : { title: "Complete internal appointment", help: "This action records an operational completion only for a checked-in appointment within the current scope. It does not create an encounter, clinical narrative, attendance evidence, charge, invoice, or collection; it does not send a message, calendar entry, or notification, and it does not alter public booking.", empty: "No checked-in internal appointments are available to complete in this scope.", submit: "Complete operationally", pending: "Recording completion…", success: "The appointment completion was recorded operationally within the active scope.", error: "The appointment could not be completed. Check the permission and current state, then try again." };
 
   const clinicalCopy = ar
-    ? { title: "الزيارات وطلبات المختبر والأشعة والإحالات", help: "طلبات وإحالات داخلية مرتبطة بزيارة مفتوحة (تم تسجيل حضورها) داخل النطاق فقط. تُحفظ النتائج وأسباب الإحالة مشفرة ولا تُعرض هنا، ولا يُرسل شيء لخدمة خارجية.", encounter: "الزيارة المفتوحة", selectEncounter: "اختر الزيارة", noOpenEncounters: "لا توجد زيارات مفتوحة. سجّل حضور موعد مؤكد أولاً لإنشاء زيارة.", orderType: "نوع الطلب", lab: "مختبر", radiology: "أشعة", serviceCode: "رمز الخدمة", serviceCodePlaceholder: "مثال: CBC أو XRAY-CHEST", orderSubmit: "إنشاء الطلب", orderPending: "جارٍ إنشاء الطلب…", orderSuccess: "تم إنشاء الطلب وربطه بالزيارة.", orderError: "تعذر إنشاء الطلب. راجع الصلاحية والزيارة ثم حاول مرة أخرى.", orderInvalid: "اختر زيارة مفتوحة وأدخل رمز الخدمة قبل الإرسال.", ordersTitle: "الطلبات الحالية", ordersEmpty: "لا توجد طلبات مختبر أو أشعة ضمن هذا النطاق.", orderReference: "طلب رقم {id}", resultTitle: "تسجيل نتيجة", resultOrder: "الطلب بانتظار النتيجة", selectOrder: "اختر الطلب", resultText: "نص النتيجة", resultSubmit: "حفظ النتيجة", resultPending: "جارٍ حفظ النتيجة…", resultSuccess: "تم حفظ النتيجة مشفرة وتحديث حالة الطلب.", resultError: "تعذر حفظ النتيجة. راجع الصلاحية وحالة الطلب ثم حاول مرة أخرى.", resultInvalid: "اختر طلباً بانتظار النتيجة وأدخل نص النتيجة قبل الحفظ.", referralTitle: "إنشاء إحالة", referralSpecialty: "تخصص الإحالة", referralSpecialtyPlaceholder: "مثال: قلب", referralReason: "سبب الإحالة (اختياري)", referralSubmit: "إنشاء الإحالة", referralPending: "جارٍ إنشاء الإحالة…", referralSuccess: "تم إنشاء الإحالة وربطها بالزيارة.", referralError: "تعذر إنشاء الإحالة. راجع الصلاحية والزيارة ثم حاول مرة أخرى.", referralInvalid: "اختر زيارة مفتوحة وأدخل تخصص الإحالة قبل الإرسال.", referralsTitle: "الإحالات الحالية", referralsEmpty: "لا توجد إحالات ضمن هذا النطاق.", referralReference: "إحالة رقم {id}", status: "الحالة" }
-    : { title: "Visits, lab/radiology orders, and referrals", help: "Internal orders and referrals linked to an open (checked-in) visit within the current scope only. Results and referral reasons are stored encrypted and are not displayed here; nothing is sent to an external service.", encounter: "Open visit", selectEncounter: "Select visit", noOpenEncounters: "No open visits. Check in a confirmed appointment first to create a visit.", orderType: "Order type", lab: "Laboratory", radiology: "Radiology", serviceCode: "Service code", serviceCodePlaceholder: "Example: CBC or XRAY-CHEST", orderSubmit: "Create order", orderPending: "Creating order…", orderSuccess: "The order was created and linked to the visit.", orderError: "The order could not be created. Check the permission and visit, then try again.", orderInvalid: "Choose an open visit and enter a service code before submitting.", ordersTitle: "Current orders", ordersEmpty: "No lab or radiology orders in this scope.", orderReference: "Order #{id}", resultTitle: "Record result", resultOrder: "Order awaiting result", selectOrder: "Select order", resultText: "Result text", resultSubmit: "Save result", resultPending: "Saving result…", resultSuccess: "The result was saved encrypted and the order status was updated.", resultError: "The result could not be saved. Check the permission and order status, then try again.", resultInvalid: "Choose an order awaiting a result and enter the result text before saving.", referralTitle: "Create referral", referralSpecialty: "Referral specialty", referralSpecialtyPlaceholder: "Example: Cardiology", referralReason: "Referral reason (optional)", referralSubmit: "Create referral", referralPending: "Creating referral…", referralSuccess: "The referral was created and linked to the visit.", referralError: "The referral could not be created. Check the permission and visit, then try again.", referralInvalid: "Choose an open visit and enter the referral specialty before submitting.", referralsTitle: "Current referrals", referralsEmpty: "No referrals in this scope.", referralReference: "Referral #{id}", status: "Status" };
+    ? { title: "الزيارات وطلبات المختبر والأشعة والإحالات", help: "طلبات وإحالات داخلية مرتبطة بزيارة مفتوحة (تم تسجيل حضورها) داخل النطاق فقط. تُحفظ النتائج وأسباب الإحالة مشفرة؛ تُعرض النتائج فقط للأدوار المخولة ويُسجل كل عرض في سجل التدقيق، ولا يُرسل شيء لخدمة خارجية.", encounter: "الزيارة المفتوحة", selectEncounter: "اختر الزيارة", noOpenEncounters: "لا توجد زيارات مفتوحة. سجّل حضور موعد مؤكد أولاً لإنشاء زيارة.", orderType: "نوع الطلب", lab: "مختبر", radiology: "أشعة", serviceCode: "رمز الخدمة", serviceCodePlaceholder: "مثال: CBC أو XRAY-CHEST", orderSubmit: "إنشاء الطلب", orderPending: "جارٍ إنشاء الطلب…", orderSuccess: "تم إنشاء الطلب وربطه بالزيارة.", orderError: "تعذر إنشاء الطلب. راجع الصلاحية والزيارة ثم حاول مرة أخرى.", orderInvalid: "اختر زيارة مفتوحة وأدخل رمز الخدمة قبل الإرسال.", ordersTitle: "الطلبات الحالية", ordersEmpty: "لا توجد طلبات مختبر أو أشعة ضمن هذا النطاق.", orderReference: "طلب رقم {id}", resultTitle: "تسجيل نتيجة", resultOrder: "الطلب بانتظار النتيجة", selectOrder: "اختر الطلب", resultText: "نص النتيجة", resultSubmit: "حفظ النتيجة", resultPending: "جارٍ حفظ النتيجة…", resultSuccess: "تم حفظ النتيجة مشفرة وتحديث حالة الطلب.", resultError: "تعذر حفظ النتيجة. راجع الصلاحية وحالة الطلب ثم حاول مرة أخرى.", resultInvalid: "اختر طلباً بانتظار النتيجة وأدخل نص النتيجة قبل الحفظ.", viewResult: "عرض النتيجة", hideResult: "إخفاء النتيجة", resultViewError: "تعذر عرض النتيجة. قد لا تكون لديك صلاحية عرض النتائج في هذا الفرع.", resultViewedNote: "تم تسجيل عرض هذه النتيجة في سجل التدقيق.", referralTitle: "إنشاء إحالة", referralSpecialty: "تخصص الإحالة", referralSpecialtyPlaceholder: "مثال: قلب", referralReason: "سبب الإحالة (اختياري)", referralSubmit: "إنشاء الإحالة", referralPending: "جارٍ إنشاء الإحالة…", referralSuccess: "تم إنشاء الإحالة وربطها بالزيارة.", referralError: "تعذر إنشاء الإحالة. راجع الصلاحية والزيارة ثم حاول مرة أخرى.", referralInvalid: "اختر زيارة مفتوحة وأدخل تخصص الإحالة قبل الإرسال.", referralsTitle: "الإحالات الحالية", referralsEmpty: "لا توجد إحالات ضمن هذا النطاق.", referralReference: "إحالة رقم {id}", status: "الحالة" }
+    : { title: "Visits, lab/radiology orders, and referrals", help: "Internal orders and referrals linked to an open (checked-in) visit within the current scope only. Results and referral reasons are stored encrypted; results are shown only to authorized roles and every view is audit-logged. Nothing is sent to an external service.", encounter: "Open visit", selectEncounter: "Select visit", noOpenEncounters: "No open visits. Check in a confirmed appointment first to create a visit.", orderType: "Order type", lab: "Laboratory", radiology: "Radiology", serviceCode: "Service code", serviceCodePlaceholder: "Example: CBC or XRAY-CHEST", orderSubmit: "Create order", orderPending: "Creating order…", orderSuccess: "The order was created and linked to the visit.", orderError: "The order could not be created. Check the permission and visit, then try again.", orderInvalid: "Choose an open visit and enter a service code before submitting.", ordersTitle: "Current orders", ordersEmpty: "No lab or radiology orders in this scope.", orderReference: "Order #{id}", resultTitle: "Record result", resultOrder: "Order awaiting result", selectOrder: "Select order", resultText: "Result text", resultSubmit: "Save result", resultPending: "Saving result…", resultSuccess: "The result was saved encrypted and the order status was updated.", resultError: "The result could not be saved. Check the permission and order status, then try again.", resultInvalid: "Choose an order awaiting a result and enter the result text before saving.", viewResult: "View result", hideResult: "Hide result", resultViewError: "The result could not be displayed. You may not be authorized to view results in this branch.", resultViewedNote: "Viewing this result was recorded in the audit log.", referralTitle: "Create referral", referralSpecialty: "Referral specialty", referralSpecialtyPlaceholder: "Example: Cardiology", referralReason: "Referral reason (optional)", referralSubmit: "Create referral", referralPending: "Creating referral…", referralSuccess: "The referral was created and linked to the visit.", referralError: "The referral could not be created. Check the permission and visit, then try again.", referralInvalid: "Choose an open visit and enter the referral specialty before submitting.", referralsTitle: "Current referrals", referralsEmpty: "No referrals in this scope.", referralReference: "Referral #{id}", status: "Status" };
 
   const appointmentTransitionCopy = ar
     ? { loading: "جارٍ تحميل قوائم انتقالات المواعيد الداخلية…", error: "تعذر تحميل قوائم انتقالات المواعيد حالياً.", retry: "إعادة محاولة تحميل القوائم", unavailable: "لا تتوافر قوائم انتقالات المواعيد لهذا النطاق حالياً. لا يظهر أي تحكم انتقالي." }
@@ -77,6 +77,11 @@ export function EgyptHealthcareWorkspace({ organizationId, branchId, jurisdictio
   const [registeredPatient, setRegisteredPatient] = useState<{ fullName: string; localMedicalRecordNumber: string } | null>(null);
   const [patientSearchInput, setPatientSearchInput] = useState("");
   const [appliedPatientSearch, setAppliedPatientSearch] = useState("");
+  // Debounced live patient search; the Search button, Enter, and clear still apply immediately.
+  useEffect(() => {
+    const timer = setTimeout(() => setAppliedPatientSearch(patientSearchInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [patientSearchInput]);
 
   const canRead = hasOrganizationBranchJurisdictionScope(organizationId, branchId, jurisdictionId);
   const scope = { organizationId: organizationId ?? 0, branchId: branchId ?? 0, jurisdictionId: jurisdictionId ?? 0 };
@@ -97,6 +102,13 @@ export function EgyptHealthcareWorkspace({ organizationId, branchId, jurisdictio
   const createBillingAccount = trpc.egyptHealthcare.createBillingAccount.useMutation();
   const createPatient = trpc.egyptHealthcare.createPatient.useMutation();
   const clinicalOrdersQuery = trpc.egyptHealthcare.clinicalOrders.useQuery(scope, queryOptions);
+  const [selectedResultOrderId, setSelectedResultOrderId] = useState<number | null>(null);
+  // Decrypted result is fetched lazily only for the selected order; staleTime 0
+  // makes every view hit the server so each one is audit-logged.
+  const clinicalOrderResultQuery = trpc.egyptHealthcare.clinicalOrderResult.useQuery(
+    { ...scope, orderId: selectedResultOrderId ?? 0 },
+    { enabled: canRead && selectedResultOrderId !== null, staleTime: 0, retry: false, refetchOnWindowFocus: false },
+  );
   const referralsQuery = trpc.egyptHealthcare.referrals.useQuery(scope, queryOptions);
   const createClinicalOrder = trpc.egyptHealthcare.createClinicalOrder.useMutation();
   const recordClinicalOrderResult = trpc.egyptHealthcare.recordClinicalOrderResult.useMutation();
@@ -508,7 +520,31 @@ export function EgyptHealthcareWorkspace({ organizationId, branchId, jurisdictio
 
           <div className="space-y-2">
             <h3 className="text-sm font-semibold">{clinicalCopy.ordersTitle}</h3>
-            {(clinicalOrdersQuery.data?.length ?? 0) === 0 ? <p className="text-sm text-muted-foreground">{clinicalCopy.ordersEmpty}</p> : (clinicalOrdersQuery.data ?? []).map(order => <div key={order.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 text-sm dark:border-slate-800"><span className="font-medium">{clinicalCopy.orderReference.replace("{id}", String(order.id))} · {order.orderType === "lab" ? clinicalCopy.lab : order.orderType === "radiology" ? clinicalCopy.radiology : order.orderType} · {order.serviceCode}</span><span className="text-muted-foreground">{clinicalCopy.status}: {order.status}</span></div>)}
+            {(clinicalOrdersQuery.data?.length ?? 0) === 0 ? <p className="text-sm text-muted-foreground">{clinicalCopy.ordersEmpty}</p> : (clinicalOrdersQuery.data ?? []).map(order => {
+              const resultSelected = selectedResultOrderId === order.id;
+              const resultData = resultSelected && clinicalOrderResultQuery.data?.orderId === order.id ? clinicalOrderResultQuery.data : null;
+              return (
+                <div key={order.id} className="space-y-2 rounded-md border border-slate-200 p-3 text-sm dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{clinicalCopy.orderReference.replace("{id}", String(order.id))} · {order.orderType === "lab" ? clinicalCopy.lab : order.orderType === "radiology" ? clinicalCopy.radiology : order.orderType} · {order.serviceCode}</span>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-muted-foreground">{clinicalCopy.status}: {order.status}</span>
+                      {order.status === "resulted" && (order.orderType === "lab" || order.orderType === "radiology") && (
+                        <Button type="button" size="sm" variant="outline" disabled={resultSelected && clinicalOrderResultQuery.isFetching} onClick={() => setSelectedResultOrderId(resultSelected ? null : order.id)}>{resultSelected ? clinicalCopy.hideResult : clinicalCopy.viewResult}</Button>
+                      )}
+                    </span>
+                  </div>
+                  {resultSelected && clinicalOrderResultQuery.isError && <p className="text-sm text-rose-700 dark:text-rose-300" role="alert">{clinicalCopy.resultViewError}</p>}
+                  {resultData && (
+                    <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
+                      <p className="whitespace-pre-wrap">{resultData.result}</p>
+                      {resultData.resultedAt && <p className="text-xs text-muted-foreground">{ar ? "تاريخ النتيجة" : "Resulted at"}: {new Date(resultData.resultedAt).toLocaleString(ar ? "ar-EG" : "en-GB")}</p>}
+                      <p className="text-xs text-muted-foreground">{clinicalCopy.resultViewedNote}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="space-y-3">

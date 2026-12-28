@@ -11,6 +11,7 @@ describe("Phase 4 clinical spine contract", () => {
     expect(appRouter._def.procedures).toHaveProperty("egyptHealthcare.createReferral");
     expect(appRouter._def.procedures).toHaveProperty("egyptHealthcare.referrals");
     expect(appRouter._def.procedures).toHaveProperty("egyptHealthcare.clinicalOrders");
+    expect(appRouter._def.procedures).toHaveProperty("egyptHealthcare.clinicalOrderResult");
   });
 
   it("creates the visit/encounter atomically at check-in, linked to patient, branch, and provider", async () => {
@@ -53,6 +54,21 @@ describe("Phase 4 clinical spine contract", () => {
     expect(referral).toContain('action: "healthcare_referral_created"');
   });
 
+  it("gates decrypted result viewing by role, audits every view, and keeps ciphertext out of the list", async () => {
+    const source = await routerSource();
+    const list = source.slice(source.indexOf("clinicalOrders:"), source.indexOf("clinicalOrderResult:"));
+    expect(list).not.toContain("resultEncrypted");
+
+    const view = source.slice(source.indexOf("clinicalOrderResult:"), source.indexOf("payerContracts:"));
+    expect(view).toContain("canViewClinicalResult");
+    expect(view).toContain('"Clinical result view permission denied"');
+    expect(view).toContain("isResultableOrderType");
+    expect(view).toContain("canViewResultForOrderStatus");
+    expect(view).toContain("decryptPatientValue(order[0].resultEncrypted)");
+    expect(view).toContain('action: "healthcare_clinical_order_result_viewed"');
+    expect(view).toContain('entityType: "healthcare_clinical_order"');
+  });
+
   it("ships a TiDB-safe single-statement migration registered in the journal", async () => {
     const sql = await readFile(new URL("../drizzle/0063_clinical_spine.sql", import.meta.url), "utf8");
     expect(sql).toContain("ALTER TABLE `healthcare_encounters` ADD `appointmentId` int");
@@ -71,6 +87,7 @@ describe("Phase 4 clinical spine contract", () => {
     expect(ui).toContain("trpc.egyptHealthcare.recordClinicalOrderResult.useMutation");
     expect(ui).toContain("trpc.egyptHealthcare.createReferral.useMutation");
     expect(ui).toContain("trpc.egyptHealthcare.clinicalOrders.useQuery");
+    expect(ui).toContain("trpc.egyptHealthcare.clinicalOrderResult");
     expect(ui).toContain("trpc.egyptHealthcare.referrals.useQuery");
     expect(ui).toContain("الزيارات وطلبات المختبر والأشعة والإحالات");
     expect(ui).toContain("Visits, lab/radiology orders, and referrals");

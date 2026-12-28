@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   PATIENT_REGISTRATION_MESSAGES,
   foldPatientSearchText,
+  matchesPatientSearch,
   nationalIdBirthDate,
+  patientSearchTokens,
   normalizeEgyptianMobile,
   validatePatientRegistration,
 } from "../shared/patient-registration";
@@ -86,6 +88,20 @@ describe("patient registration validation (Arabic/English)", () => {
   it("folds Arabic name search (hamza, taa marbuta, diacritics)", () => {
     expect(foldPatientSearchText("أحمد مُحمد")).toBe(foldPatientSearchText("احمد محمد"));
     expect(foldPatientSearchText("فاطمة الزهراء")).toBe(foldPatientSearchText("فاطمه الزهراء"));
+  });
+
+  it("tokenizes patient search so word order and name/MRN mixes still match", () => {
+    expect(patientSearchTokens("  أحمد   علي ")).toEqual(["احمد", "علي"]);
+    expect(patientSearchTokens("   ")).toEqual([]);
+    const name = "أحمد محمد علي حسن";
+    expect(matchesPatientSearch(name, "MRN-1001", "حسن احمد")).toBe(true);
+    expect(matchesPatientSearch(name, "MRN-1001", "احمد MRN-1001")).toBe(true);
+    expect(matchesPatientSearch(name, "MRN-1001", "mrn-100")).toBe(true);
+    expect(matchesPatientSearch(name, "MRN-1001", "احمد خالد")).toBe(false);
+    expect(matchesPatientSearch(name, "MRN-1001", "")).toBe(true);
+    expect(matchesPatientSearch(null, "MRN-1001", "MRN-1001")).toBe(true);
+    expect(matchesPatientSearch(null, "MRN-1001", "احمد")).toBe(false);
+    expect(matchesPatientSearch("Ahmed Mohamed Ali", "MRN-1002", "ali ahmed")).toBe(true);
   });
 });
 

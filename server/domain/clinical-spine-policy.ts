@@ -45,12 +45,29 @@ export const CLINICAL_RESULT_WRITER_ROLES: readonly ClinicalOrganizationRole[] =
   "staff",
 ];
 
+/**
+ * Roles that may view a decrypted lab/radiology result. Compliance may review
+ * results; auditors and operations roles may not. Every view is audit-logged
+ * by the router.
+ */
+export const CLINICAL_RESULT_VIEWER_ROLES: readonly ClinicalOrganizationRole[] = [
+  "owner",
+  "org_admin",
+  "clinical_lead",
+  "compliance_officer",
+  "staff",
+];
+
 export function canPlaceClinicalOrder(organizationRole: string | null | undefined) {
   return CLINICAL_ORDER_WRITER_ROLES.includes(organizationRole as ClinicalOrganizationRole);
 }
 
 export function canRecordClinicalResult(organizationRole: string | null | undefined) {
   return CLINICAL_RESULT_WRITER_ROLES.includes(organizationRole as ClinicalOrganizationRole);
+}
+
+export function canViewClinicalResult(organizationRole: string | null | undefined) {
+  return CLINICAL_RESULT_VIEWER_ROLES.includes(organizationRole as ClinicalOrganizationRole);
 }
 
 /** Referral creation follows the same clinical authority as ordering. */
@@ -69,6 +86,11 @@ export function isEncounterOpenForClinicalWork(status: EncounterStatus) {
 /** A result can be entered once, while the order is still outstanding. */
 export function canRecordResultForOrderStatus(status: ClinicalOrderStatus) {
   return status === "requested" || status === "scheduled" || status === "in_progress";
+}
+
+/** A stored result may be viewed only once the order has been resulted. */
+export function canViewResultForOrderStatus(status: ClinicalOrderStatus) {
+  return status === "resulted";
 }
 
 /** Only lab and radiology orders accept result entry in this increment. */

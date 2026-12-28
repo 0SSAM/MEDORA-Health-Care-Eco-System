@@ -66,6 +66,29 @@ export function foldPatientSearchText(value: string): string {
     .trim();
 }
 
+/** Folded search tokens: "  أحمد   علي " -> ["احمد", "علي"]. */
+export function patientSearchTokens(search: string): string[] {
+  return foldPatientSearchText(search).split(/\s+/).filter(token => token.length > 0);
+}
+
+/**
+ * Tokenized patient search: a patient matches when EVERY search token is
+ * included in the folded full name or in the (uppercased) medical record
+ * number, so "ahmed hassan", "hassan ahmed", and "ahmed MRN-1001" all match
+ * the same record regardless of word order. An empty search matches everyone.
+ */
+export function matchesPatientSearch(
+  fullName: string | null | undefined,
+  localMedicalRecordNumber: string,
+  search: string,
+): boolean {
+  const tokens = patientSearchTokens(search);
+  if (tokens.length === 0) return true;
+  const foldedName = fullName ? foldPatientSearchText(fullName) : "";
+  const mrnUpper = localMedicalRecordNumber.toUpperCase();
+  return tokens.every(token => foldedName.includes(token) || mrnUpper.includes(token.toUpperCase()));
+}
+
 const MRN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9/_-]{1,79}$/;
 // Arabic or Latin letters, spaces, hyphen, apostrophe, period (initials).
 const NAME_PATTERN = /^[\p{L}][\p{L}\s.'-]*$/u;
