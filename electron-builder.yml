@@ -7,6 +7,7 @@ directories:
 # migrations, seed scripts, the drug catalog, and vendored Linux libraries at
 # runtime, so the app is shipped unpacked instead of inside an asar archive.
 asar: false
+beforePack: scripts/electron-before-pack.cjs
 files:
   - dist/**
   - drizzle/**

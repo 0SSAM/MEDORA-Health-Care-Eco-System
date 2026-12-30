@@ -35,9 +35,9 @@ Electron desktop bootstrap:
 
 `electron/main.cjs`
 
-System-manager provisioning:
-
-`electron/provision-admin.cjs`
+Migrations/seeding/RBAC/accounts: server bootstrap
+(`server/_core/embedded-database.ts`) — no separate desktop provisioning,
+no default admin/admin. See `docs/standalone.md`.
 
 CMD launcher:
 

@@ -31,10 +31,11 @@
  *   rows as defence in depth. Lookup/integrity hashes (phoneHash,
  *   nationalIdHash, recordHash, ...) are kept: they are not credentials
  *   and a restore needs them for dedupe/audit-chain continuity.
- * - Restore drill is dry-run only: decrypt + checksum + count + scratch
- *   scope validation in memory. It never writes to the live database; a
- *   real restore needs a separate explicit flag and runbook procedure
- *   (docs/backup-restore-runbook-ar-en.md) and is intentionally not an API.
+ * - Restore drill is dry-run: decrypt + checksum + count + scratch scope
+ *   validation, never writes live data. Real restore (standalone desktop
+ *   only, explicit MEDORA_ALLOW_REAL_RESTORE=1 + confirmation) lives in
+ *   server/backup/restore.ts: scratch load, previous-generation snapshot,
+ *   transactional swap with rollback.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";

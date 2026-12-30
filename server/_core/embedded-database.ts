@@ -162,6 +162,18 @@ async function downloadMysqlBinary(): Promise<string | null> {
   }
 }
 
+/**
+ * Packaged desktop / standalone installs must never silently download a
+ * database engine at runtime (offline-first + supply-chain). Downloads are
+ * only for developer zero-setup runs that explicitly allow them.
+ */
+export function shouldAllowMysqlDownload(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.MEDORA_NO_MYSQL_DOWNLOAD === "1") return false;
+  if (env.MEDORA_DESKTOP_MODE === "1") return false;
+  if (env.NODE_ENV === "production" && process.platform === "win32") return false;
+  return true;
+}
+
 function resolveMysqldPath(): Promise<string | null> {
   const explicit = process.env.MEDORA_MYSQLD_BIN;
   if (explicit) {
@@ -181,6 +193,10 @@ function resolveMysqldPath(): Promise<string | null> {
       /* already linked or copy not critical */
     }
     return Promise.resolve(sharedCache);
+  }
+  if (!shouldAllowMysqlDownload()) {
+    warn("no bundled MySQL/MariaDB binary found and runtime download is disabled (standalone mode)");
+    return Promise.resolve(null);
   }
   return downloadMysqlBinary();
 }
@@ -310,7 +326,7 @@ async function startEmbeddedMysql(): Promise<number> {
   const mysqldPath = await resolveMysqldPath();
   if (!mysqldPath) {
     throw new Error(
-      "No embedded MySQL binary is available. Set DATABASE_URL to an existing MySQL server, or allow the one-time download by re-running the app with internet access."
+      "No embedded MySQL/MariaDB binary is available and standalone mode does not download one at runtime. Install a complete MEDORA package with bundled MariaDB, or set DATABASE_URL to an existing MySQL server."
     );
   }
 
@@ -670,6 +686,23 @@ function isCreateTriggerStatement(statement: string): boolean {
   return /^CREATE\s+TRIGGER/i.test(withoutLeadingComments);
 }
 
+/**
+ * Crash-resume tolerance: if power/process dies mid-migration, the tag is
+ * not recorded and the file re-runs on next boot. Statements that already
+ * landed must not brick the install: duplicate table/column/index and
+ * dropping an already-dropped column/key are treated as applied. Every
+ * other error still fails closed.
+ */
+export function isIdempotentMigrationError(statement: string, code: string | undefined): boolean {
+  const sql = statement.replace(/^(\s*(--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)\s*)+/, "").trimStart();
+  if (code === "ER_TABLE_EXISTS_ERROR" && /^CREATE\s+TABLE/i.test(sql)) return true;
+  if (code === "ER_DUP_FIELDNAME" && /^ALTER\s+TABLE/i.test(sql) && /\bADD\b/i.test(sql)) return true;
+  if (code === "ER_DUP_KEYNAME" && (/^CREATE\s+(UNIQUE\s+)?INDEX/i.test(sql) || (/^ALTER\s+TABLE/i.test(sql) && /\bADD\b/i.test(sql)))) return true;
+  if (code === "ER_CANT_DROP_FIELD_OR_KEY" && /^ALTER\s+TABLE/i.test(sql) && /\bDROP\b/i.test(sql)) return true;
+  if (code === "ER_BAD_TABLE_ERROR" && /^DROP\s+TABLE/i.test(sql)) return true;
+  return false;
+}
+
 async function applyMigrationsSplit(
   url: string,
   options: { skipTriggers: boolean },
@@ -721,7 +754,13 @@ async function applyMigrationsSplit(
           warn(`TiDB: skipping unsupported CREATE TRIGGER in ${entry.tag}`);
           continue;
         }
-        await conn.query(statement);
+        try {
+          await conn.query(statement);
+        } catch (error) {
+          const code = (error as { code?: string }).code;
+          if (!isIdempotentMigrationError(statement, code)) throw error;
+          warn(`migration ${entry.tag}: already applied (${code}), resuming`);
+        }
       }
       await conn.query("INSERT INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
       log(`migration applied: ${entry.tag}`);
@@ -888,9 +927,39 @@ password: ${generated}
  * boots (or reuses) the embedded MySQL server, migrates the schema, and
  * seeds first-run data.
  */
+/**
+ * Standalone/desktop defaults: local encrypted backups without S3.
+ * Only in desktop mode and only when the operator configured neither S3
+ * nor a local backup directory; hosted deployments stay fail-closed.
+ * The backup key is generated once into the private data dir (0600);
+ * Electron passes its safeStorage-encrypted key via env instead.
+ */
+export function applyDesktopBackupDefaults(env: NodeJS.ProcessEnv = process.env, dataDir: string = DATA_DIR): void {
+  if (env.MEDORA_DESKTOP_MODE !== "1") return;
+  if (!env.MEDORA_BACKUP_LOCAL_DIR && !env.S3_BUCKET) {
+    env.MEDORA_BACKUP_LOCAL_DIR = path.join(path.dirname(dataDir), "backups");
+  }
+  if (env.MEDORA_BACKUP_LOCAL_DIR) fs.mkdirSync(env.MEDORA_BACKUP_LOCAL_DIR, { recursive: true });
+  if (!env.MEDORA_BACKUP_ENCRYPTION_KEY) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const keyPath = path.join(dataDir, "backup-encryption-key");
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, "utf8").trim();
+      if (/^[a-fA-F0-9]{64}$/.test(existing)) env.MEDORA_BACKUP_ENCRYPTION_KEY = existing;
+    }
+    if (!env.MEDORA_BACKUP_ENCRYPTION_KEY) {
+      const key = randomBytes(32).toString("hex");
+      fs.writeFileSync(keyPath, key, { mode: 0o600 });
+      env.MEDORA_BACKUP_ENCRYPTION_KEY = key;
+      log("generated a stable local backup encryption key (private data directory)");
+    }
+  }
+}
+
 export async function prepareRuntimeEnvironment(): Promise<EmbeddedDatabaseInfo> {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   ensureJwtSecret();
+  applyDesktopBackupDefaults();
   if (process.env.DATABASE_URL) {
     if (process.env.MEDORA_SKIP_BOOTSTRAP !== "1") {
       await bootstrapSchemaAndSeedData();

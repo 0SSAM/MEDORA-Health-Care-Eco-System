@@ -138,3 +138,7 @@ medora-role-accounts.json
 # Screenshot capture scratch (visual/ evidence is kept)
 shots/*.cjs
 shots/*.mjs
+
+# Bundled MariaDB is extracted at packaging time (pinned + SHA-verified)
+packaging/mariadb/*
+!packaging/mariadb/README.txt

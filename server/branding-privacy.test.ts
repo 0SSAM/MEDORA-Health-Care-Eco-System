@@ -26,12 +26,16 @@ describe("MEDORA visible branding privacy", () => {
   it("keeps the application-owned service worker on the current MEDORA cache policy", async () => {
     const source = await readFile(new URL("../client/public/sw.js", import.meta.url), "utf8");
     expect(source).not.toMatch(/X-BDF|BDF_SYNC_STATUS/i);
-    expect(source).toContain("medora-health-care-shell-v5");
-    expect(source).toContain('LEGACY_CACHE_NAMES = ["medora-health-care-shell-v4", "aldo-health-care-shell-v3", "bdf-pharma-shell-v2"]');
+    // Precache-manifest driven cache (medora-shell-<version>); every older
+    // shell cache is legacy and deleted on activate.
+    expect(source).toContain('const CACHE_PREFIX = "medora-shell-"');
+    expect(source).toContain('"medora-health-care-shell-v5"');
+    expect(source).toContain('"medora-health-care-shell-v4"');
     expect(source).toContain("caches.delete(name)");
+    expect(source).toContain("precache-manifest.json");
     expect(source).toContain("X-ALDO-Regulated-Operation");
     expect(source).toContain("ALDO_SYNC_STATUS");
     expect(source).toContain('const API_PREFIX = "/api/"');
-    expect(source).toContain("requestUrl.pathname.startsWith(API_PREFIX)");
+    expect(source).toContain("url.pathname.startsWith(API_PREFIX)");
   });
 });

@@ -146,8 +146,11 @@ async function startServer() {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
 
-  server.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}/`);
+  // Standalone/desktop binds loopback only (HOST=127.0.0.1 from Electron);
+  // hosted deployments leave HOST unset and bind all interfaces as before.
+  const host = process.env.HOST || undefined;
+  server.listen(port, host, () => {
+    console.log(`Server running on http://${host ?? "localhost"}:${port}/`);
     startBetterStackHeartbeat();
     startWhatsAppScheduler();
     // Encrypted backups: in-process scheduler (Render has no Forge cron).
@@ -162,8 +165,10 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   console.log(`[medora] received ${signal}, shutting down…`);
   await stopEmbeddedDatabase();
-  process.exit(0);
+  if (signal !== "electron-quit") process.exit(0);
 }
+// Electron graceful shutdown hook (same-process server).
+(globalThis as Record<string, unknown>).__medoraShutdown = shutdown;
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("exit", () => {

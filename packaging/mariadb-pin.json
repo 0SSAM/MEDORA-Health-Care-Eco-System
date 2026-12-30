@@ -1,0 +1,7 @@
+{
+  "version": "11.8.6",
+  "artifact": "mariadb-11.8.6-winx64.zip",
+  "url": "https://downloads.mariadb.org/rest-api/mariadb/11.8.6/mariadb-11.8.6-winx64.zip",
+  "sha256": "98cb8429841fc558fbc48e8c979c3b66c88ac506d7505a589e8ac74a039b0b21",
+  "sha256Source": "https://archive.mariadb.org/mariadb-11.8.6/winx64-packages/sha256sums.txt"
+}

@@ -1,17 +1,8 @@
-import mysql from "mysql2/promise";
-import { drizzle } from "drizzle-orm/mysql2";
-import { migrate } from "drizzle-orm/mysql2/migrator";
-import { provisionDesktopAdmin } from "../electron/provision-admin.cjs";
-
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error("DATABASE_URL is required");
-
-const pool = mysql.createPool(databaseUrl);
-try {
-  const db = drizzle(pool);
-  await migrate(db, { migrationsFolder: new URL("../drizzle", import.meta.url).pathname.replace(/^\//, "") });
-  await provisionDesktopAdmin(databaseUrl);
-  console.log("MEDORA desktop database initialized; system manager is ready.");
-} finally {
-  await pool.end();
-}
+/**
+ * Deprecated shim kept for old CMD packages: database migrations, seeding,
+ * RBAC and account provisioning are owned by the MEDORA server bootstrap
+ * (server/_core/embedded-database.ts) on first server start. There is no
+ * separate desktop migrator and no default admin/admin account anymore.
+ */
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+console.log("MEDORA server bootstrap owns migrations/seeding/accounts; nothing to do here.");

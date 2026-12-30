@@ -3,6 +3,27 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
+## 1.6.0 — 2026-12-30
+- Standalone completion: Electron local-first (single-instance, splash,
+  Local/Remote picker, dynamic loopback ports, remote health-check fallback,
+  safeStorage/DPAPI secrets, portable/installed data layout, graceful
+  shutdown); server owns migrations/seeding/RBAC/accounts (Electron migrator
+  and admin/admin provisioning removed; generated initial admin password);
+  packaging fails without bundled MariaDB (pinned 11.8.6, SHA-256 verified),
+  no runtime MySQL download; local encrypted backups by default, local
+  offline export without S3, real restore (scratch + prev-generation +
+  transactional swap/rollback, standalone-gated); PWA precache manifest of
+  hashed assets + update prompt; offline restricted-mode session/catalog/
+  basket snapshots (offline checkout blocked pending legal decision);
+  Android camera/network permissions, backup/cleartext off, HTTPS-only;
+  Windows CI SHA verify + local-boot smoke; migration crash-resume.
+- Release 1.6.0 (Android versionCode 7 / 1.6, iOS 1.6 build 7): signed
+  `MEDORA-Android-1.6.apk`, single-file `MEDORA-Windows-1.6.0-Setup.exe`
+  (bundled MariaDB), `MEDORA-iOS-Source-1.6.zip`. 1087 tests pass, tsc
+  clean, prod build OK, local first-boot smoke OK (generated admin login,
+  admin/admin rejected). Windows installer not code-signed.
+- SHA-256: Android `aeff74414638835d382267eab14ab2f7618e9568b233b1191bf9cebaf3ac2d84`, Windows `3f6781cad0c6ddd72329539521e6c3225c891331ac3bf2b41068c34a7975010b`, iOS source `9f4fde7d917286164611d05d56befef71e1b22e558cda247d7818343e50bf5ae`.
+
 ## 1.5.0 — 2026-12-30
 - Release 1.5.0 (Android versionCode 6 / versionName 1.5, iOS 1.5 build 6):
   signed `MEDORA-Android-1.5.apk` (same signing key, installs over 1.4),

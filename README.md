@@ -42,14 +42,14 @@ real patient data needs a paid, compliant host. الاستضافة الحالي�
 > End users/admins need **zero server knowledge** — the app opens to login
 > and connects to the central server automatically.
 
-### 🪟 Windows / 🤖 Android / 📱 iPhone — v1.5.0
-- **Windows:** single-file `MEDORA-Windows-1.5.0-Setup.exe` on the
-  [v1.5.0 release](https://github.com/0SSAM/MEDORA-Health-Care-Eco-System/releases/tag/v1.5.0)
+### 🪟 Windows / 🤖 Android / 📱 iPhone — v1.6.0
+- **Windows:** single-file `MEDORA-Windows-1.6.0-Setup.exe` on the
+  [v1.6.0 release](https://github.com/0SSAM/MEDORA-Health-Care-Eco-System/releases/tag/v1.6.0)
   — run it and follow the installer (unsigned build: "More info → Run anyway").
-- **Android:** `MEDORA-Android-1.5.apk` (versionCode 6) on the same release;
+- **Android:** `MEDORA-Android-1.6.apk` (versionCode 7) on the same release;
   installs over older versions with the same signing key.
 - **iPhone:** install the live PWA from Safari ("Add to Home Screen");
-  `MEDORA-iOS-Source-1.5.zip` is source-only (needs Mac/Xcode + Apple signing).
+  `MEDORA-iOS-Source-1.6.zip` is source-only (needs Mac/Xcode + Apple signing).
 - Hashes and details: [downloads/README.md](downloads/README.md).
 
 Release binaries are distributed as GitHub Release assets / direct delivery,

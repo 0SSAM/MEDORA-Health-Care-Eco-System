@@ -7,12 +7,12 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: "https",
     // The MEDORA server address is configured in the app (login screen) or
-    // baked in with VITE_MEDORA_SERVER_URL at build time. Cleartext is
-    // allowed so a LAN/self-hosted http:// server also works; prefer https.
-    cleartext: true,
+    // baked in with VITE_MEDORA_SERVER_URL at build time. HTTPS only:
+    // cleartext is disabled (see network_security_config.xml).
+    cleartext: false,
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
   },
 };
 

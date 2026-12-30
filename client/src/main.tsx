@@ -26,7 +26,27 @@ if (window.location.hostname.endsWith(".workers.dev")) {
   });
 } else if (!isNativeApp() && "serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    navigator.serviceWorker.register("/sw.js").then(registration => {
+      // Update prompt: never swap the shell under a working session silently.
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener("statechange", () => {
+          if (worker.state === "installed" && navigator.serviceWorker.controller) {
+            const accept = window.confirm(
+              "A new MEDORA version is ready. Reload now? / إصدار جديد من ميدورا جاهز. إعادة التحميل الآن؟"
+            );
+            if (accept) worker.postMessage({ type: "SKIP_WAITING" });
+          }
+        });
+      });
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (reloading) return;
+        reloading = true;
+        window.location.reload();
+      });
+    }).catch(() => undefined);
   }, { once: true });
 }
 

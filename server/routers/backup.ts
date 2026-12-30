@@ -24,6 +24,8 @@ import {
   sidecarKey,
   BACKUP_KEY_ENV,
 } from "../backup/encrypted-backup";
+import { runRealRestore } from "../backup/restore";
+import { createConnection } from "mysql2/promise";
 
 const scopeInput = z.object({ organizationId: z.number().int().positive(), branchId: z.number().int().positive().nullable().optional() });
 
@@ -210,7 +212,7 @@ export const backupRouter = router({
     const policies = await db.select().from(backupPolicies).where(eq(backupPolicies.id, run.policyId)).limit(1);
     const policy = policies[0];
     if (!policy || policy.destinationType !== "offline_export" || policy.organizationId !== run.organizationId || (policy.branchId ?? null) !== (run.branchId ?? null)) throw new Error("offline-export-policy-mismatch");
-    if (backupStorageMode() !== "s3") throw new Error("offline-export-requires-s3-storage");
+    if (backupStorageMode() !== "s3") throw new Error("offline-export-use-local-download");
     await recordBackupAudit(db, { userId: ctx.user.id, organizationId: run.organizationId, branchId: run.branchId, action: "backup_offline_export_url_issued", entityId: `run:${run.id}` });
     // The downloaded object is the AES-256-GCM envelope, never plaintext.
     return { url: await storageGetSignedUrl(run.manifestKey), sha256: run.manifestSha256, recordCount: run.recordCount, encrypted: true as const };
@@ -242,6 +244,59 @@ export const backupRouter = router({
     if (run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("backup-run-not-verifiable");
     if (!run.manifestKey.endsWith(".medora-backup")) throw new Error("backup-restore-drill-requires-encrypted-v2");
     return runRestoreDrill(db, { id: run.id, organizationId: run.organizationId, branchId: run.branchId, manifestKey: run.manifestKey, manifestSha256: run.manifestSha256 }, ctx.user.id);
+  }),
+  /**
+   * Local offline export without S3 (standalone/desktop): returns the
+   * AES-256-GCM envelope itself (never plaintext) for browser download.
+   * Capped so a huge backup cannot OOM the client; larger backups are
+   * copied from the local backups folder by the operator instead.
+   */
+  downloadOfflineExport: protectedProcedure.input(z.object({ runId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    const { db, run } = await loadRunForAdmin(ctx, input.runId);
+    if (run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("offline-export-not-available");
+    const policies = await db.select().from(backupPolicies).where(eq(backupPolicies.id, run.policyId)).limit(1);
+    const policy = policies[0];
+    const localDesktop = process.env.MEDORA_DESKTOP_MODE === "1" && backupStorageMode() === "local";
+    if (!localDesktop && (!policy || policy.destinationType !== "offline_export")) {
+      throw new Error("offline-export-policy-mismatch");
+    }
+    const bytes = await backupStorageGet(run.manifestKey);
+    if (bytes.length > 25 * 1024 * 1024) throw new Error("offline-export-too-large-copy-from-backups-folder");
+    if (createHash("sha256").update(bytes).digest("hex") !== run.manifestSha256) throw new Error("backup-integrity-mismatch");
+    await recordBackupAudit(db, { userId: ctx.user.id, organizationId: run.organizationId, branchId: run.branchId, action: "backup_offline_export_downloaded", entityId: `run:${run.id}` });
+    return {
+      fileName: `medora-backup-run-${run.id}.medora-backup`,
+      base64: bytes.toString("base64"),
+      sha256: run.manifestSha256,
+      recordCount: run.recordCount,
+      encrypted: true as const,
+    };
+  }),
+  /**
+   * Real restore — standalone only. Requires desktop mode +
+   * MEDORA_ALLOW_REAL_RESTORE=1 + literal confirmation; scratch-load,
+   * previous-generation snapshot, transactional swap with rollback
+   * (server/backup/restore.ts). Hosted/multi-tenant installs are refused.
+   */
+  restoreReal: protectedProcedure.input(z.object({
+    runId: z.number().int().positive(),
+    confirmation: z.literal("RESTORE"),
+  })).mutation(async ({ ctx, input }) => {
+    const { db, run } = await loadRunForAdmin(ctx, input.runId);
+    if (run.status !== "verified" || !run.manifestKey || !run.manifestSha256) throw new Error("backup-run-not-verifiable");
+    if (!run.manifestKey.endsWith(".medora-backup")) throw new Error("backup-restore-requires-encrypted-v2");
+    return runRealRestore(
+      db,
+      { id: run.id, organizationId: run.organizationId, branchId: run.branchId, manifestKey: run.manifestKey, manifestSha256: run.manifestSha256 },
+      ctx.user.id,
+      async () => {
+        const conn = await createConnection({ uri: process.env.DATABASE_URL as string });
+        return {
+          query: async (sql: string, params: unknown[] = []) => (await conn.query(sql, params as never[]))[0],
+          end: () => conn.end(),
+        };
+      },
+    );
   }),
   runNow: protectedProcedure.input(z.object({ policyId: z.number().int().positive(), idempotencyKey: z.string().trim().min(8).max(160) })).mutation(async ({ ctx, input }) => {
     const db = await getDb();

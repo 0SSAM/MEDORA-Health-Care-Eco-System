@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS only: no cleartext to LAN/self-hosted http servers from the APK.
+     Use an HTTPS endpoint (central server or TLS reverse proxy) instead. -->
 <network-security-config>
-    <!-- capacitor:cleartext created ref -->
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

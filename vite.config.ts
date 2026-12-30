@@ -2,6 +2,7 @@ import { jsxLocPlugin } from "@builder.io/vite-plugin-jsx-loc";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { defineConfig, type Plugin, type ViteDevServer } from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
@@ -85,6 +86,29 @@ function vitePluginManusDebugCollector(): Plugin {
   };
 }
 
+/**
+ * PWA precache manifest: list the hashed build assets so the service
+ * worker precaches exactly this release (version = content hash).
+ */
+function vitePluginPrecacheManifest(): Plugin {
+  return {
+    name: "medora-precache-manifest",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const assets = Object.keys(bundle)
+        .filter((name) => /\.(js|css|woff2?)$/.test(name))
+        .map((name) => `/${name}`)
+        .sort();
+      const version = createHash("sha256").update(assets.join("\n")).digest("hex").slice(0, 16);
+      this.emitFile({
+        type: "asset",
+        fileName: "precache-manifest.json",
+        source: JSON.stringify({ version, assets: ["/", "/login", "/manifest.webmanifest", ...assets] }, null, 2),
+      });
+    },
+  };
+}
+
 export default defineConfig(({ command }) => ({
   // JSX source-location metadata is useful during development, but should
   // never be shipped in the production bundle.
@@ -96,6 +120,7 @@ export default defineConfig(({ command }) => ({
     // production CSP (script-src 'self') and bloats index.html; dev only.
     ...(command === "serve" ? [vitePluginManusRuntime()] : []),
     vitePluginManusDebugCollector(),
+    vitePluginPrecacheManifest(),
   ],
   resolve: {
     alias: {
