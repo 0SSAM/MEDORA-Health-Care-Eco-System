@@ -4601,6 +4601,8 @@ function PrescriptionWorkspace() {
   const [frequency, setFrequency] = useState("");
   const [duration, setDuration] = useState("");
   const [quantity, setQuantity] = useState("1");
+  const [catalogItemId, setCatalogItemId] = useState("");
+  const [dispensePayment, setDispensePayment] = useState<"cash" | "insurance">("cash");
   const [status, setStatus] = useState("لم تُرفع صورة أو تُنشأ وصفة بعد");
   const [resultText, setResultText] = useState("");
   const upload = trpc.erp.prescription.upload.useMutation();
@@ -4612,9 +4614,13 @@ function PrescriptionWorkspace() {
     },
   });
   const dispense = trpc.erp.ePrescription.dispenseLine.useMutation({
-    onSuccess: () => {
+    onSuccess: result => {
+      setStatus(
+        `تم الصرف الموحّد: بيع #${result.saleId}${result.claimId ? ` · مطالبة تأمين مسودة #${result.claimId}` : ""} · ${result.totalAmount} ج.م`
+      );
       void accessible.refetch();
     },
+    onError: error => setStatus(`تعذر الصرف: ${error.message}`),
   });
   const accessInput = useMemo(
     () =>
@@ -4695,6 +4701,9 @@ function PrescriptionWorkspace() {
         prescriptionCode,
         lines: [
           {
+            ...(Number(catalogItemId) > 0
+              ? { catalogItemId: Number(catalogItemId) }
+              : {}),
             medicationText,
             dosage,
             frequency,
@@ -4829,6 +4838,14 @@ function PrescriptionWorkspace() {
                 min="0.001"
                 step="0.001"
               />
+              <Input
+                value={catalogItemId}
+                onChange={e => setCatalogItemId(e.target.value)}
+                placeholder="معرّف صنف الكتالوج المرتبط بالمخزون (للصرف)"
+                aria-label="معرف صنف الكتالوج"
+                type="number"
+                min="1"
+              />
             </div>
             <Button
               className="mt-3 w-full bg-[#0d1b2a]"
@@ -4849,6 +4866,17 @@ function PrescriptionWorkspace() {
               البحث لا يعمل إلا داخل الفرع والاختصاص الحاليين وبمعرّف مريض نشط.
               التكامل الحكومي والتأميني مغلق fail-closed.
             </p>
+            <select
+              value={dispensePayment}
+              onChange={e =>
+                setDispensePayment(e.target.value as "cash" | "insurance")
+              }
+              className="mb-3 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+              aria-label="طريقة دفع الصرف"
+            >
+              <option value="cash">صرف نقدي</option>
+              <option value="insurance">صرف تأمين (مطالبة مسودة)</option>
+            </select>
             {accessible.isLoading ? (
               <p className="text-sm text-slate-500">جارٍ البحث…</p>
             ) : accessible.data?.length ? (
@@ -4915,6 +4943,8 @@ function PrescriptionWorkspace() {
                                 quantity:
                                   Number(line.quantity) -
                                   Number(line.dispensedQuantity),
+                                paymentMethod: dispensePayment,
+                                idempotencyKey: `erx-ui:${item.prescription.id}:${line.id}:${line.dispensedQuantity}:${dispensePayment}`,
                               })
                             }
                           >

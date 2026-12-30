@@ -483,6 +483,45 @@ export const ePrescriptionLines = mysqlTable("e_prescription_lines", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ prescriptionIdx: index("e_prescription_lines_prescription_idx").on(table.prescriptionId, table.status), catalogIdx: index("e_prescription_lines_catalog_idx").on(table.catalogItemId) }));
 
+/**
+ * Unified dispensing ledger (P0b): one row per committed dispense/sale from
+ * every entry point (POS, eRx line, prescription intake, manual record).
+ * The unique idempotencyKey makes retries replay instead of double-dispensing;
+ * allocationsJson stores the FEFO batch allocations so a return can restock
+ * exactly what was taken. Replaces the orphan prescription_dispenses table
+ * that only existed via scripts/seed-dispensing.mjs.
+ */
+export const dispenseRecords = mysqlTable("dispense_records", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  jurisdictionId: int("jurisdictionId").notNull(),
+  source: mysqlEnum("source", ["pos", "erx", "intake", "manual"]).notNull(),
+  status: mysqlEnum("status", ["dispensed", "returned"]).default("dispensed").notNull(),
+  saleId: int("saleId").notNull(),
+  claimId: int("claimId"),
+  journalEntryGroupId: varchar("journalEntryGroupId", { length: 80 }),
+  patientId: int("patientId"),
+  prescriptionId: int("prescriptionId"),
+  prescriptionLineId: int("prescriptionLineId"),
+  intakeId: int("intakeId"),
+  paymentMethod: mysqlEnum("paymentMethod", ["cash", "meeza", "instapay", "insurance"]).notNull(),
+  totalAmount: decimal("totalAmount", { precision: 14, scale: 2 }).notNull(),
+  allocationsJson: text("allocationsJson").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  requestHash: varchar("requestHash", { length: 64 }).notNull(),
+  dispensedByUserId: int("dispensedByUserId").notNull(),
+  returnedByUserId: int("returnedByUserId"),
+  returnedAt: timestamp("returnedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("dispense_records_idempotency_idx").on(table.idempotencyKey),
+  scopeIdx: index("dispense_records_scope_idx").on(table.organizationId, table.branchId, table.status, table.createdAt),
+  saleIdx: index("dispense_records_sale_idx").on(table.saleId),
+  prescriptionIdx: index("dispense_records_prescription_idx").on(table.prescriptionId, table.prescriptionLineId),
+}));
+
 export const customerProfiles = mysqlTable("customer_profiles", {
   id: int("id").autoincrement().primaryKey(),
   organizationId: int("organizationId").notNull(),

@@ -46,7 +46,7 @@ function queuedDb(results: unknown[][]) {
 }
 
 describe("commitSale catalog evidence contract", () => {
-  beforeEach(() => getDbMock.mockReset());
+  beforeEach(() => { getDbMock.mockReset(); process.env.AUDIT_SIGNING_KEY = "test-audit-signing-key-at-least-32-chars"; });
 
   it("rejects an unverified catalog-linked product before opening the sale transaction", async () => {
     const db = queuedDb([
@@ -166,10 +166,28 @@ describe("commitSale catalog evidence contract", () => {
         promise.orderBy = () => ({ limit: async () => next() });
         return promise;
       }) })) })),
-      transaction: vi.fn(async (callback: (tx: unknown) => Promise<number>) => callback({
-        insert: vi.fn(() => ({ values: vi.fn().mockResolvedValue([{ insertId: 7001 }]) })),
-        update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(() => ({ execute: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) })) })) })),
-      })),
+      transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
+        // Unified dispense tx (P0b): idempotency lookup, product scope,
+        // GL account find-or-create (cash + revenue), then inserts/updates.
+        const txSelects: unknown[][] = [
+          [],
+          [{ id: 900, organizationId: 10, jurisdictionId: 2, catalogItemId: 700, sku: "EG-TEST-001", nameAr: "دواء اختبار", officialPrice: "100.00", active: 1 }],
+          [{ id: 11, branchId: 9, active: 1, isPostingAllowed: 1 }],
+          [{ id: 12, branchId: 9, active: 1, isPostingAllowed: 1 }],
+        ];
+        let insertId = 7000;
+        return callback({
+          select: vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn(() => {
+            const rows = txSelects.shift() ?? [];
+            const promise = Promise.resolve(rows) as Promise<unknown[]> & { limit: () => Promise<unknown[]>; orderBy: () => Promise<unknown[]> };
+            promise.limit = async () => rows;
+            promise.orderBy = async () => rows;
+            return promise;
+          }) })) })),
+          insert: vi.fn(() => ({ values: vi.fn(async () => [{ insertId: ++insertId }]) })),
+          update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(() => ({ execute: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) })) })) })),
+        });
+      }),
     };
     getDbMock.mockResolvedValue(db);
 

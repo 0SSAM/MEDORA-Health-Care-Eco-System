@@ -1,3 +1,20 @@
+## 2026-12-30 — P0b: unified dispensing (توحيد الصرف)
+- One transactional dispense path (`server/domain/unified-dispense.ts`) for POS
+  `commitSale`, eRx `dispenseLine`, prescription-intake `dispense`, and manual
+  `dispensing.recordDispense`: FEFO batch decrement with conditional update
+  (POS oversell race fixed), sale + sale_items, draft insurance claim + claim
+  lines for insurance payment (external submission stays NOT_CONFIGURED),
+  balanced journal in the ERP general ledger (accounts 1010/1020/1130/4010/
+  4020 find-or-created per org+branch; no COGS until batch cost exists),
+  dispense ledger + audit log, idempotency-key replay/conflict handling.
+- Retired the orphan `prescription_dispenses` table and
+  `scripts/seed-dispensing.mjs`; new `dispense_records` table via migration
+  `0065_unified_dispensing` (also added to encrypted backup: 122→123 tables).
+  Dispensing endpoints now require pharmacist/manager/admin; returns reverse
+  stock/sale/claim/journal exactly once.
+- POS insurance sales require a patient (claim draft); eRx lines must link a
+  catalog item/product before dispensing (fail-closed instead of status-only).
+
 ## 2026-08-28 — 4 suggestions executed
 - (1) Sync: اختبار عقد محرك المزامنة shared/sync-engine.test.ts (LWW + outbox) — أخضر.
 - (2) Seeding حي متحقق: أدوية 25094، صلاحيات 73، مناطق 8، ICD 7512، جداول sync جاهزة.
