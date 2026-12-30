@@ -30,6 +30,7 @@ function Router() {
         <Route path={"/login"} component={Login} />
         <Route path={"/sales"} component={Home} />
         <Route path={"/workspace"} component={Home} />
+        <Route path={"/workspace/:module"} component={Home} />
         <Route path={"/pos"} component={Home} />
         <Route path={"/operations"} component={Home} />
         <Route path={"/delivery"} component={DeliveryPage} />

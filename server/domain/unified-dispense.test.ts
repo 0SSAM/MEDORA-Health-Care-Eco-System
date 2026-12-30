@@ -384,6 +384,6 @@ describe("orphan paths retired (P0b contract)", () => {
     expect(sql).toContain("UNIQUE KEY dispense_records_idempotency_idx (idempotencyKey)");
     expect(sql).not.toMatch(/CREATE TRIGGER/i);
     const journal = JSON.parse(read("drizzle/meta/_journal.json")) as { entries: Array<{ tag: string }> };
-    expect(journal.entries.at(-1)?.tag).toBe("0065_unified_dispensing");
+    expect(journal.entries.map(entry => entry.tag)).toContain("0065_unified_dispensing");
   });
 });

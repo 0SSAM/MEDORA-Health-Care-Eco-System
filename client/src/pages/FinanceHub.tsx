@@ -10,8 +10,8 @@ const field = "w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5
 export default function FinanceHubPage() {
   const S = useConfirmedScope() ?? NO_SCOPE;
   const [memo, setMemo] = useState("قيد يومية");
-  const [dAcc, setDAcc] = useState("1100");
-  const [cAcc, setCAcc] = useState("4100");
+  const [dAcc, setDAcc] = useState("1010");
+  const [cAcc, setCAcc] = useState("4010");
   const [amt, setAmt] = useState(500);
   const [payDir, setPayDir] = useState<"in" | "out">("in");
   const [payAmt, setPayAmt] = useState(300);
@@ -20,6 +20,7 @@ export default function FinanceHubPage() {
   const coa = trpc.finance.chartOfAccounts.useQuery(S, { retry: false });
   const tb = trpc.finance.trialBalance.useQuery(S, { retry: false });
   const cash = trpc.finance.cashPosition.useQuery(S, { retry: false });
+  const reconciliation = trpc.finance.reconciliation.useQuery(S, { retry: false });
   const post = trpc.finance.postJournal.useMutation({
     onSuccess: (d) => { setFlash(`✓ قيد رقم ${d.journalEntryId} بإجمالي ${d.total}`); tb.refetch(); },
     onError: (e) => setFlash("✗ " + e.message),
@@ -36,7 +37,8 @@ export default function FinanceHubPage() {
           <div>
             <div className="mb-3 flex items-center gap-3"><MedoraLogo className="h-11 w-11" title="" /><div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500">MEDORA / FINANCE</div></div>
             <h1 className="text-3xl font-semibold tracking-tight text-slate-950">المركز المالي</h1>
-            <p className="mt-1 text-sm text-slate-500">قيود مزدوجة، حركة نقدية وميزان مراجعة ضمن النطاق المؤسسي المحدد.</p>
+            <p className="mt-1 text-sm text-slate-500">قيود مزدوجة، حركة نقدية وميزان مراجعة ضمن النطاق المؤسسي المحدد. دفتر الأستاذ العام (GL) هو سجل النظام الوحيد؛ نفس دفتر نقطة البيع والمحاسبة.</p>
+            <a href="/workspace/finance" className="mt-2 inline-block text-sm font-semibold text-cyan-700 hover:underline">← العودة إلى وحدة المالية</a>
           </div>
           <div className="rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs font-medium text-slate-600">EGP · Branch {S.branchId}</div>
         </header>
@@ -99,6 +101,37 @@ export default function FinanceHubPage() {
               {!tb.data?.rows?.length && <div className="rounded-xl bg-slate-50 p-6 text-center text-slate-500">لا توجد أرصدة لعرضها ضمن النطاق الحالي.</div>}
             </div>
           </div>
+        </section>
+
+        <section className={surface} aria-label="Ledger reconciliation">
+          <div className="mb-4 flex items-start justify-between gap-3">
+            <div><h2 className="font-semibold text-slate-950">مطابقة الدفاتر</h2><p className="mt-1 text-xs text-slate-500">Ledger reconciliation · GL is the system of record; legacy journal, payments cash book and party balance subledger are read-only comparisons.</p></div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">GL</span>
+          </div>
+          {reconciliation.isError ? (
+            <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">تعذر تحميل المطابقة ضمن النطاق الحالي.</p>
+          ) : reconciliation.data ? (
+            <div className="space-y-3 text-sm">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">دفتر الأستاذ العام (مدين/دائن)</div><b className="mt-1 block" dir="ltr">{reconciliation.data.gl.debit} / {reconciliation.data.gl.credit}</b><span className="text-xs text-slate-500">{reconciliation.data.gl.balanced ? "متوازن" : `غير متوازن: ${reconciliation.data.gl.difference}`} · {reconciliation.data.gl.entries} قيد</span></div>
+                <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">الدفتر القديم (للقراءة فقط)</div><b className="mt-1 block" dir="ltr">{reconciliation.data.legacyJournal ? `${reconciliation.data.legacyJournal.debit} / ${reconciliation.data.legacyJournal.credit}` : "—"}</b><span className="text-xs text-slate-500">{reconciliation.data.legacyJournal?.entries ?? 0} سطر مرحّل</span></div>
+                <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">دفتر النقدية مقابل GL 1010</div><b className="mt-1 block" dir="ltr">{reconciliation.data.payments.net} / {reconciliation.data.glCashBalance}</b><span className="text-xs text-slate-500">مبيعات POS النقدية ترحّل إلى GL فقط</span></div>
+                <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">أرصدة الأطراف (مورد/عميل)</div><b className="mt-1 block" dir="ltr">{reconciliation.data.balanceSubledger.approvedDebit} / {reconciliation.data.balanceSubledger.approvedCredit}</b><span className="text-xs text-slate-500">{reconciliation.data.balanceSubledger.pendingCount} قيد بانتظار الاعتماد</span></div>
+              </div>
+              {reconciliation.data.discrepancies.length ? (
+                <ul className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900" dir="ltr">
+                  {reconciliation.data.discrepancies.map(note => <li key={note}>{note}</li>)}
+                </ul>
+              ) : (
+                <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">لا توجد فروق مطابقة: الدفتر متوازن والنقدية متفقة.</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">جارٍ تحميل المطابقة…</p>
+          )}
+          {!coa.data?.accounts?.length && !coa.isLoading && (
+            <p className="mt-3 rounded-xl border border-dashed border-slate-300 p-3 text-sm text-slate-500">لا توجد حسابات GL بعد لهذا الفرع؛ تُنشأ حسابات البيع تلقائياً عند أول عملية بيع، أو أنشئ حساباً من وحدة المالية ← المحاسبة.</p>
+          )}
         </section>
       </div>
     </main>

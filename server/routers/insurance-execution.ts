@@ -44,7 +44,7 @@ export const insuranceExecutionRouter = router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
     await assertScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId);
-    const [rows] = await db.execute(sql`SELECT * FROM insurance_payer_connectors WHERE organizationId = ${input.organizationId} AND jurisdictionId = ${input.jurisdictionId} ${input.payerCode ? sql`AND payerCode = ${input.payerCode}` : sql``} ORDER BY updatedAt DESC`);
+    const [rows] = await db.execute(sql`SELECT id, organizationId, jurisdictionId, payerCode, connectorType, status, contractVersion, authMethod, eligibilityMappingVerified, benefitsMappingVerified, preauthMappingVerified, claimMappingVerified, remittanceMappingVerified, rejectionMappingVerified, attachmentsSupported, sandboxVerified, acceptanceCriteriaVerified, lastVerifiedAt, createdAt, updatedAt FROM insurance_payer_connectors WHERE organizationId = ${input.organizationId} AND jurisdictionId = ${input.jurisdictionId} ${input.payerCode ? sql`AND payerCode = ${input.payerCode}` : sql``} ORDER BY updatedAt DESC`);
     return rows;
   }),
 

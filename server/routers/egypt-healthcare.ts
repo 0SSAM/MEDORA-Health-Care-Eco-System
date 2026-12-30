@@ -1,12 +1,13 @@
-import { and, count, desc, eq, inArray, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
-import { auditLogs, branches, branchJurisdictions, branchUsers, healthcareAdmissions, healthcareAppointments, healthcareBeds, healthcareClinicalOrders, healthcareEncounters, healthcareFacilities, healthcarePatients, healthcareReferrals, hospitalBillingAccounts, insuranceAppeals, insuranceClaims, insuranceMembers, insurancePayerContracts, insurancePreauthorizations, insuranceRemittances, gaharReadinessProfiles, gaharCriteria, gaharEvidence, gaharCorrectiveActions, gaharQualityIndicators, jurisdictionProfiles, organizationMemberships } from "../../drizzle/schema";
+import { auditLogs, branches, branchJurisdictions, branchUsers, healthcareAdmissions, healthcareAppointments, healthcareBeds, healthcareClinicalOrders, healthcareEncounters, healthcareFacilities, healthcarePatientNameTokens, healthcarePatients, healthcareReferrals, hospitalBillingAccounts, insuranceAppeals, insuranceClaimLines, insuranceClaims, insuranceMembers, insurancePayerContracts, insurancePreauthorizations, insuranceRemittances, gaharReadinessProfiles, gaharCriteria, gaharEvidence, gaharCorrectiveActions, gaharQualityIndicators, jurisdictionProfiles, organizationMemberships } from "../../drizzle/schema";
 import { hashAuditRecord } from "../domain/internal-auth";
-import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes } from "../domain/patient-registration";
-import { matchesPatientSearch, normalizeDigits, normalizeEgyptianMobile, validatePatientRegistration } from "../../shared/patient-registration";
+import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes, patientNameBlindIndexTokens, patientSearchTokenHashes } from "../domain/patient-registration";
+import { matchesPatientSearch, normalizeDigits, normalizeEgyptianMobile, patientSearchTokens, validatePatientRegistration } from "../../shared/patient-registration";
+import { canTransitionClaim, EXTERNAL_CLAIM_STATUSES } from "../domain/insurance-claim-policy";
 import { canCreateReferral, canPlaceClinicalOrder, canRecordClinicalResult, canRecordResultForOrderStatus, canViewClinicalResult, canViewResultForOrderStatus, isEncounterOpenForClinicalWork, isResultableOrderType, isValidReferralTargetBranch } from "../domain/clinical-spine-policy";
 
 const facilityType = z.enum(["government_hospital", "private_hospital", "primary_care", "laboratory", "radiology", "rehabilitation"]);
@@ -143,6 +144,93 @@ async function writeClinicalAudit(db: ClinicalAuditWriter, input: { userId: numb
     previousHash,
     recordHash,
   });
+}
+
+type PatientDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+
+/**
+ * Lazy blind-index backfill (P1): patients registered before migration
+ * 0066 have no name tokens. Before a name search, decrypt scoped rows
+ * that lack tokens (server-side only, batches of 500) and insert their
+ * HMAC tokens. Returns false when the safety cap is hit with rows still
+ * unindexed, so the caller can flag the result truncated instead of
+ * silently missing older patients.
+ */
+async function backfillPatientNameTokens(
+  db: PatientDb,
+  scope: { organizationId: number; jurisdictionId: number; branchId: number },
+): Promise<boolean> {
+  for (let batch = 0; batch < 100; batch++) {
+    const rows = await db
+      .select({ id: healthcarePatients.id, fullNameEncrypted: healthcarePatients.fullNameEncrypted })
+      .from(healthcarePatients)
+      .where(and(
+        eq(healthcarePatients.organizationId, scope.organizationId),
+        eq(healthcarePatients.jurisdictionId, scope.jurisdictionId),
+        eq(healthcarePatients.branchId, scope.branchId),
+        eq(healthcarePatients.active, 1),
+        sql`NOT EXISTS (SELECT 1 FROM healthcare_patient_name_tokens WHERE healthcare_patient_name_tokens.patientId = ${healthcarePatients.id})`,
+      ))
+      .limit(500);
+    if (!rows.length) return true;
+    const values = rows.flatMap(row => {
+      const fullName = decryptPatientValue(row.fullNameEncrypted);
+      if (!fullName) return [];
+      return patientNameBlindIndexTokens(fullName).map(tokenHash => ({
+        patientId: row.id,
+        organizationId: scope.organizationId,
+        branchId: scope.branchId,
+        tokenHash,
+      }));
+    });
+    if (values.length) {
+      await db.insert(healthcarePatientNameTokens).values(values)
+        .onDuplicateKeyUpdate({ set: { patientId: sql`patientId` } });
+    }
+    if (rows.length < 500) return true;
+    // Rows that cannot be decrypted produce no tokens and would be
+    // re-selected forever; stop when a full batch yielded nothing.
+    if (!values.length) return true;
+  }
+  return false;
+}
+
+/** Candidate patient IDs for one search token: blind-index name match OR MRN substring. */
+async function patientCandidateIdsForToken(
+  db: PatientDb,
+  scope: { organizationId: number; jurisdictionId: number; branchId: number },
+  token: string,
+): Promise<Set<number>> {
+  const hashes = patientSearchTokenHashes(token);
+  const ids = new Set<number>();
+  if (hashes.length) {
+    const rows = await db
+      .select({ patientId: healthcarePatientNameTokens.patientId, matches: count() })
+      .from(healthcarePatientNameTokens)
+      .where(and(
+        eq(healthcarePatientNameTokens.organizationId, scope.organizationId),
+        eq(healthcarePatientNameTokens.branchId, scope.branchId),
+        inArray(healthcarePatientNameTokens.tokenHash, hashes),
+      ))
+      .groupBy(healthcarePatientNameTokens.patientId);
+    for (const row of rows) {
+      if (Number(row.matches) >= hashes.length) ids.add(row.patientId);
+    }
+  }
+  const mrnPattern = `%${token.replace(/[\\%_]/g, "\\$&").toUpperCase()}%`;
+  const mrnRows = await db
+    .select({ id: healthcarePatients.id })
+    .from(healthcarePatients)
+    .where(and(
+      eq(healthcarePatients.organizationId, scope.organizationId),
+      eq(healthcarePatients.jurisdictionId, scope.jurisdictionId),
+      eq(healthcarePatients.branchId, scope.branchId),
+      eq(healthcarePatients.active, 1),
+      like(healthcarePatients.localMedicalRecordNumber, mrnPattern),
+    ))
+    .limit(5000);
+  for (const row of mrnRows) ids.add(row.id);
+  return ids;
 }
 
 type AppointmentAuditWriter = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select" | "insert">;
@@ -312,7 +400,15 @@ export const egyptHealthcareRouter = router({
   claims: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), status: claimStatus.optional() })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    return db.select({ id: insuranceClaims.id, claimNumber: insuranceClaims.claimNumber, payerCode: insuranceClaims.payerCode, status: insuranceClaims.status, credentialGate: insuranceClaims.credentialGate, totalAmount: insuranceClaims.totalAmount, approvedAmount: insuranceClaims.approvedAmount, externalReference: insuranceClaims.externalReference, createdAt: insuranceClaims.createdAt, updatedAt: insuranceClaims.updatedAt }).from(insuranceClaims).where(and(eq(insuranceClaims.organizationId, input.organizationId), eq(insuranceClaims.jurisdictionId, input.jurisdictionId), eq(insuranceClaims.branchId, input.branchId), input.status ? eq(insuranceClaims.status, input.status) : undefined)).orderBy(desc(insuranceClaims.updatedAt)).limit(200);
+    return db.select({ id: insuranceClaims.id, patientId: insuranceClaims.patientId, memberId: insuranceClaims.memberId, claimNumber: insuranceClaims.claimNumber, payerCode: insuranceClaims.payerCode, status: insuranceClaims.status, credentialGate: insuranceClaims.credentialGate, totalAmount: insuranceClaims.totalAmount, approvedAmount: insuranceClaims.approvedAmount, externalReference: insuranceClaims.externalReference, createdAt: insuranceClaims.createdAt, updatedAt: insuranceClaims.updatedAt }).from(insuranceClaims).where(and(eq(insuranceClaims.organizationId, input.organizationId), eq(insuranceClaims.jurisdictionId, input.jurisdictionId), eq(insuranceClaims.branchId, input.branchId), input.status ? eq(insuranceClaims.status, input.status) : undefined)).orderBy(desc(insuranceClaims.updatedAt)).limit(200);
+  }),
+
+  claimLines: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), claimId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const claim = (await db.select({ id: insuranceClaims.id }).from(insuranceClaims).where(and(eq(insuranceClaims.id, input.claimId), eq(insuranceClaims.organizationId, input.organizationId), eq(insuranceClaims.jurisdictionId, input.jurisdictionId), eq(insuranceClaims.branchId, input.branchId))).limit(1))[0];
+    if (!claim) throw new TRPCError({ code: "NOT_FOUND", message: "Insurance claim not found in scope" });
+    return db.select({ id: insuranceClaimLines.id, claimId: insuranceClaimLines.claimId, serviceCode: insuranceClaimLines.serviceCode, description: insuranceClaimLines.description, quantity: insuranceClaimLines.quantity, requestedAmount: insuranceClaimLines.requestedAmount, approvedAmount: insuranceClaimLines.approvedAmount, adjudicationStatus: insuranceClaimLines.adjudicationStatus }).from(insuranceClaimLines).where(eq(insuranceClaimLines.claimId, input.claimId)).orderBy(insuranceClaimLines.id).limit(500);
   }),
 
   createClaim: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), patientId: z.number().int().positive(), memberId: z.number().int().positive().optional(), encounterId: z.number().int().positive().optional(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i), claimNumber: z.string().min(3).max(120), idempotencyKey: z.string().min(8).max(180), totalAmount: z.string().regex(/^\d+(\.\d{1,2})?$/) })).mutation(async ({ ctx, input }) => {
@@ -328,10 +424,12 @@ export const egyptHealthcareRouter = router({
    * Scoped patient registry list/search. Decrypted fullName is produced
    * server-side only, after assertPatientRegistrar (org role + branch
    * membership + Egypt jurisdiction); ciphertext/hash columns are never
-   * returned. Search is tokenized: every token must match the MRN or the
-   * decrypted name (Arabic/Latin folded), in any word order; exact national
-   * ID / Egyptian mobile search uses the keyed lookup hash instead.
-   * Every list/search is audit-logged (count only, never the search term).
+   * returned. Name search uses the HMAC blind index (migration 0066) so
+   * it covers the whole branch, not just the latest 1000 patients;
+   * candidates are decrypt-verified. Exact national ID / Egyptian mobile
+   * search uses the keyed lookup hash. `truncated` is true when more
+   * verified matches exist than `limit`, or the legacy backfill cap was
+   * hit. Every list/search is audit-logged (count only, never the term).
    */
   patients: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), search: z.string().trim().max(120).optional(), limit: z.number().int().min(1).max(200).default(200) })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
@@ -343,18 +441,35 @@ export const egyptHealthcareRouter = router({
     const hashFilter = /^\d{14}$/.test(digits)
       ? inArray(healthcarePatients.nationalIdHash, patientLookupHashes("nationalId", digits))
       : mobile ? inArray(healthcarePatients.phoneHash, patientLookupHashes("phone", mobile)) : undefined;
-    // Name search must decrypt scoped rows server-side; cap the scan and
-    // rely on MRN/national-ID/phone exact search beyond that window.
-    const scanLimit = search && !hashFilter ? 1000 : input.limit;
-    const rows = await db.select({ id: healthcarePatients.id, branchId: healthcarePatients.branchId, localMedicalRecordNumber: healthcarePatients.localMedicalRecordNumber, fullNameEncrypted: healthcarePatients.fullNameEncrypted, sex: healthcarePatients.sex, consentStatus: healthcarePatients.consentStatus, active: healthcarePatients.active, createdAt: healthcarePatients.createdAt }).from(healthcarePatients).where(hashFilter ? and(scope, hashFilter) : scope).orderBy(desc(healthcarePatients.updatedAt)).limit(scanLimit);
-    const patients = rows
+    let truncated = false;
+    let candidateIds: number[] | undefined;
+    if (search && !hashFilter) {
+      const backfillComplete = await backfillPatientNameTokens(db, input);
+      if (!backfillComplete) truncated = true;
+      let intersection: Set<number> | undefined;
+      for (const token of patientSearchTokens(search)) {
+        const ids = await patientCandidateIdsForToken(db, input, token);
+        intersection = intersection === undefined
+          ? ids
+          : new Set([...intersection].filter(id => ids.has(id)));
+        if (!intersection.size) break;
+      }
+      candidateIds = [...(intersection ?? new Set<number>())];
+    }
+    // Fetch one extra verified row so `truncated` reflects the limit.
+    const fetchLimit = candidateIds === undefined ? input.limit + 1 : Math.min(candidateIds.length, 5000);
+    if (candidateIds !== undefined && candidateIds.length > fetchLimit) truncated = true;
+    const rows = candidateIds !== undefined && candidateIds.length === 0
+      ? []
+      : await db.select({ id: healthcarePatients.id, branchId: healthcarePatients.branchId, localMedicalRecordNumber: healthcarePatients.localMedicalRecordNumber, fullNameEncrypted: healthcarePatients.fullNameEncrypted, sex: healthcarePatients.sex, consentStatus: healthcarePatients.consentStatus, active: healthcarePatients.active, createdAt: healthcarePatients.createdAt }).from(healthcarePatients).where(and(scope, hashFilter, candidateIds === undefined ? undefined : inArray(healthcarePatients.id, candidateIds.slice(0, fetchLimit)))).orderBy(desc(healthcarePatients.updatedAt)).limit(fetchLimit);
+    const verified = rows
       .map(row => ({ id: row.id, branchId: row.branchId, localMedicalRecordNumber: row.localMedicalRecordNumber, fullName: decryptPatientValue(row.fullNameEncrypted), sex: row.sex, consentStatus: row.consentStatus, active: row.active, createdAt: row.createdAt }))
-      .filter(patient => !search || hashFilter || matchesPatientSearch(patient.fullName, patient.localMedicalRecordNumber, search))
-      .slice(0, input.limit);
+      .filter(patient => !search || hashFilter || matchesPatientSearch(patient.fullName, patient.localMedicalRecordNumber, search));
+    if (verified.length > input.limit) truncated = true;
+    const patients = verified.slice(0, input.limit);
     await writeHealthcareAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patients_listed", entityType: "healthcare_patient", entityId: `count:${patients.length}`, requestId: `healthcare-patients-listed:${ctx.user.id}:${Date.now()}` });
-    return patients;
+    return { patients, truncated, limit: input.limit };
   }),
-
   createPatient: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), localMedicalRecordNumber: z.string().max(80), fullName: z.string().max(200), dateOfBirth: z.string().max(40).optional(), sex: z.enum(["female", "male", "intersex", "unknown"]).default("unknown"), nationalId: z.string().max(40).optional(), phone: z.string().max(40).optional(), consentStatus: z.enum(["pending", "granted"]).default("pending") })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertPatientRegistrar(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
@@ -374,6 +489,10 @@ export const egyptHealthcareRouter = router({
       const patientId = await db.transaction(async tx => {
         const inserted = await tx.insert(healthcarePatients).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, localMedicalRecordNumber: value.localMedicalRecordNumber, fullNameEncrypted: encryptPatientValue(value.fullName), dateOfBirthEncrypted: value.dateOfBirth ? encryptPatientValue(value.dateOfBirth) : null, sex: value.sex, consentStatus: value.consentStatus, nationalIdHash: value.nationalId ? patientLookupHash("nationalId", value.nationalId) : null, phoneHash: value.phone ? patientLookupHash("phone", value.phone) : null, createdByUserId: ctx.user.id });
         const id = Number(inserted[0].insertId);
+        const nameTokens = patientNameBlindIndexTokens(value.fullName);
+        if (nameTokens.length) {
+          await tx.insert(healthcarePatientNameTokens).values(nameTokens.map(tokenHash => ({ patientId: id, organizationId: input.organizationId, branchId: input.branchId, tokenHash })));
+        }
         await writeHealthcareAudit(tx, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patient_registered", entityType: "healthcare_patient", entityId: String(id), requestId: `healthcare-patient:${id}` });
         return id;
       });
@@ -613,7 +732,8 @@ export const egyptHealthcareRouter = router({
     const row = (await db.select().from(insuranceClaims).where(eq(insuranceClaims.id, input.claimId)).limit(1))[0];
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Insurance claim not found" });
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, row.organizationId, row.jurisdictionId, row.branchId);
-    if (["submitted", "received", "under_review", "approved", "partially_approved", "paid", "reconciled"].includes(input.toStatus) && row.credentialGate !== "production_ready") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Official payer credentials and acceptance evidence are required before external claim states" });
+    if (!canTransitionClaim(row.status, input.toStatus)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Claim cannot move from ${row.status} to ${input.toStatus}` });
+    if (EXTERNAL_CLAIM_STATUSES.includes(input.toStatus) && row.credentialGate !== "production_ready") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Official payer credentials and acceptance evidence are required before external claim states (NOT_CONFIGURED)" });
     await db.update(insuranceClaims).set({ status: input.toStatus, externalReference: input.externalReference }).where(and(eq(insuranceClaims.id, row.id), eq(insuranceClaims.organizationId, row.organizationId), eq(insuranceClaims.branchId, row.branchId)));
     return { success: true, status: input.toStatus, externalSubmission: "blocked" as const };
   }),

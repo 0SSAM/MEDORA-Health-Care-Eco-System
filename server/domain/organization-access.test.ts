@@ -4,6 +4,7 @@ import {
   canManageOrganization,
   canViewFinancialData,
   canViewOrganizationAudit,
+  canViewEmployeeDirectory,
   canViewSensitiveClinicalData,
   hasOrganizationCapability,
 } from "./organization-access";
@@ -49,6 +50,18 @@ describe("organization access policy", () => {
     ];
     expect(hasOrganizationCapability("user", memberships, 7, "manage_members")).toBe(true);
     expect(hasOrganizationCapability("user", memberships, 8, "manage_members")).toBe(false);
+  });
+
+  it("lets organization managers view (not manage) their own employee directory", () => {
+    const ops = { organizationId: 7, active: 1, organizationRole: "operations_manager" };
+    expect(canViewEmployeeDirectory("manager", [ops], 7)).toBe(true);
+    expect(canManageOrganization("manager", [ops], 7)).toBe(false);
+    expect(canViewEmployeeDirectory("manager", [ops], 8)).toBe(false);
+    expect(canViewEmployeeDirectory("manager", [{ ...ops, active: 0 }], 7)).toBe(false);
+    expect(canViewEmployeeDirectory("pharmacist", [{ ...ops, organizationRole: "clinical_lead" }], 7)).toBe(false);
+    expect(canViewEmployeeDirectory("cashier", [{ ...ops, organizationRole: "staff" }], 7)).toBe(false);
+    expect(canViewEmployeeDirectory("user", [{ ...ops, organizationRole: "auditor" }], 7)).toBe(true);
+    expect(canViewEmployeeDirectory("admin", [], 99)).toBe(true);
   });
 
   it("grants financial data only to the designated organization roles", () => {

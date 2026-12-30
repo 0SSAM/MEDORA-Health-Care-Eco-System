@@ -1,128 +1,378 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { router, protectedProcedure } from "../_core/trpc";
+import { getDb } from "../db";
 import { getRawPool } from "../channels/db";
+import {
+  balanceLedgerEntries,
+  generalLedgerAccounts,
+  generalLedgerEntries,
+} from "../../drizzle/schema";
+import {
+  ledgerDiscrepancies,
+  summarizeLedgerTotals,
+} from "../domain/ledger-reconciliation";
 
-const scope = z.object({ organizationId: z.number().int().positive(), branchId: z.number().int().positive(), jurisdictionId: z.number().int().nonnegative() });
-function assertScope(ctx: { internalSession: { session: { organizationId: number; branchId: number; jurisdictionId: number } } | null }, input: z.infer<typeof scope>) {
+/**
+ * Finance hub API (P1 ledger consolidation).
+ *
+ * System of record is the ERP general ledger
+ * (general_ledger_accounts / general_ledger_entries) — the same GL that
+ * POS/unified dispensing and erp.accounting post to. This router no
+ * longer writes its separate raw-SQL chart_of_accounts/journal_* tables;
+ * those legacy tables plus the payments cash book and the party
+ * balance subledger are surfaced read-only via `reconciliation`.
+ */
+
+const scope = z.object({
+  organizationId: z.number().int().positive(),
+  branchId: z.number().int().positive(),
+  jurisdictionId: z.number().int().nonnegative(),
+});
+type Scope = z.infer<typeof scope>;
+
+function assertScope(
+  ctx: {
+    user: { id: number; role: string };
+    internalSession: {
+      session: { organizationId: number; branchId: number; jurisdictionId: number };
+    } | null;
+  },
+  input: Scope,
+) {
   const s = ctx.internalSession?.session;
-  if (!s || s.organizationId !== input.organizationId || s.branchId !== input.branchId || s.jurisdictionId !== input.jurisdictionId) {
+  if (
+    !s ||
+    s.organizationId !== input.organizationId ||
+    s.branchId !== input.branchId ||
+    s.jurisdictionId !== input.jurisdictionId
+  ) {
     throw new TRPCError({ code: "FORBIDDEN", message: "نطاق الجلسة لا يطابق." });
+  }
+  if (!["admin", "manager"].includes(ctx.user.role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Finance access requires admin or manager role.",
+    });
   }
 }
 
-const line = z.object({
-  accountCode: z.string().trim().min(1).max(64),
-  debit: z.number().finite().min(0).default(0),
-  credit: z.number().finite().min(0).default(0),
-}).refine((value) => (value.debit > 0) !== (value.credit > 0), {
-  message: "يجب أن يحتوي السطر على مدين أو دائن فقط، وليس كليهما أو لا شيء.",
-});
+async function dbOrThrow() {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
+  return db;
+}
+
+type Db = Awaited<ReturnType<typeof dbOrThrow>>;
+
+function accountScope(input: Scope) {
+  return and(
+    eq(generalLedgerAccounts.organizationId, input.organizationId),
+    eq(generalLedgerAccounts.active, 1),
+    or(
+      eq(generalLedgerAccounts.branchId, input.branchId),
+      isNull(generalLedgerAccounts.branchId),
+    ),
+  );
+}
+
+function entryScope(input: Scope) {
+  return and(
+    eq(generalLedgerEntries.organizationId, input.organizationId),
+    or(
+      eq(generalLedgerEntries.branchId, input.branchId),
+      isNull(generalLedgerEntries.branchId),
+    ),
+  );
+}
+
+async function cashTotals(db: Db, input: Scope) {
+  const cashAccounts = await db
+    .select({ id: generalLedgerAccounts.id })
+    .from(generalLedgerAccounts)
+    .where(and(accountScope(input), eq(generalLedgerAccounts.code, "1010")));
+  if (!cashAccounts.length) return { inflow: 0, outflow: 0, net: 0 };
+  const [totals] = await db
+    .select({
+      debit: sql<string>`COALESCE(SUM(${generalLedgerEntries.debitAmount}), 0)`,
+      credit: sql<string>`COALESCE(SUM(${generalLedgerEntries.creditAmount}), 0)`,
+    })
+    .from(generalLedgerEntries)
+    .where(
+      and(
+        entryScope(input),
+        inArray(
+          generalLedgerEntries.accountId,
+          cashAccounts.map(account => account.id),
+        ),
+      ),
+    );
+  const inflow = Number(totals?.debit ?? 0);
+  const outflow = Number(totals?.credit ?? 0);
+  return { inflow, outflow, net: Math.round((inflow - outflow) * 100) / 100 };
+}
+
+async function findOrCreateAccount(
+  db: Db,
+  input: Scope,
+  account: {
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    accountType: "asset" | "liability" | "equity" | "revenue" | "expense";
+    normalBalance: "debit" | "credit";
+  },
+) {
+  const existing = (
+    await db
+      .select()
+      .from(generalLedgerAccounts)
+      .where(
+        and(
+          eq(generalLedgerAccounts.organizationId, input.organizationId),
+          eq(generalLedgerAccounts.branchId, input.branchId),
+          eq(generalLedgerAccounts.code, account.code),
+        ),
+      )
+      .limit(1)
+  )[0];
+  if (existing) return existing;
+  const inserted = await db.insert(generalLedgerAccounts).values({
+    organizationId: input.organizationId,
+    branchId: input.branchId,
+    code: account.code,
+    nameAr: account.nameAr,
+    nameEn: account.nameEn,
+    accountType: account.accountType,
+    normalBalance: account.normalBalance,
+    level: 0,
+    isPostingAllowed: 1,
+    active: 1,
+  });
+  return { id: Number(inserted[0].insertId) };
+}
+
+const line = z
+  .object({
+    accountCode: z.string().trim().min(1).max(64),
+    debit: z.number().finite().min(0).default(0),
+    credit: z.number().finite().min(0).default(0),
+  })
+  .refine(value => value.debit > 0 !== value.credit > 0, {
+    message: "يجب أن يحتوي السطر على مدين أو دائن فقط، وليس كليهما أو لا شيء.",
+  });
 
 export const financeRouter = router({
   chartOfAccounts: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
     assertScope(ctx, input);
-    const pool = getRawPool();
-    const [rows] = await pool.query("SELECT id, code, nameAr, type, active FROM chart_of_accounts WHERE organizationId=? AND active=1 ORDER BY code", [input.organizationId]);
-    return { accounts: rows as Array<{ id: number; code: string; nameAr: string; type: string }> };
+    const db = await dbOrThrow();
+    const rows = await db
+      .select({
+        id: generalLedgerAccounts.id,
+        code: generalLedgerAccounts.code,
+        nameAr: generalLedgerAccounts.nameAr,
+        type: generalLedgerAccounts.accountType,
+        branchId: generalLedgerAccounts.branchId,
+        isPostingAllowed: generalLedgerAccounts.isPostingAllowed,
+      })
+      .from(generalLedgerAccounts)
+      .where(accountScope(input))
+      .orderBy(generalLedgerAccounts.code);
+    return { accounts: rows, systemOfRecord: "general_ledger" as const };
   }),
 
-  postJournal: protectedProcedure.input(scope.extend({
-    memo: z.string().max(255).optional(),
-    lines: z.array(line).min(2).max(500),
-  })).mutation(async ({ ctx, input }) => {
-    assertScope(ctx, input);
-
-    const sumD = input.lines.reduce((a, l) => a + l.debit, 0);
-    const sumC = input.lines.reduce((a, l) => a + l.credit, 0);
-    if (!Number.isFinite(sumD) || !Number.isFinite(sumC) || Math.abs(sumD - sumC) > 0.005) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `القيد غير متوازن: مدين ${sumD} ≠ دائن ${sumC}` });
-    }
-    if (sumD <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "قيد فارغ." });
-
-    const pool = getRawPool();
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-
-      const [accRows] = await connection.query(
-        "SELECT id, code FROM chart_of_accounts WHERE organizationId=? AND active=1 AND code IN (?) FOR UPDATE",
-        [input.organizationId, input.lines.map((l) => l.accountCode)],
-      );
-      const map = new Map((accRows as Array<{ id: number; code: string }>).map((r) => [r.code, r.id]));
-      for (const l of input.lines) {
-        if (!map.has(l.accountCode)) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: `حساب غير موجود أو غير نشط: ${l.accountCode}` });
+  postJournal: protectedProcedure
+    .input(scope.extend({ memo: z.string().max(255).optional(), lines: z.array(line).min(2).max(500) }))
+    .mutation(async ({ ctx, input }) => {
+      assertScope(ctx, input);
+      const sumD = input.lines.reduce((a, l) => a + l.debit, 0);
+      const sumC = input.lines.reduce((a, l) => a + l.credit, 0);
+      if (!Number.isFinite(sumD) || !Number.isFinite(sumC) || Math.abs(sumD - sumC) > 0.005) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `القيد غير متوازن: مدين ${sumD} ≠ دائن ${sumC}` });
+      }
+      if (sumD <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "قيد فارغ." });
+      const db = await dbOrThrow();
+      const codes = [...new Set(input.lines.map(l => l.accountCode))];
+      const accounts = await db.select().from(generalLedgerAccounts)
+        .where(and(accountScope(input), inArray(generalLedgerAccounts.code, codes)));
+      const byCode = new Map<string, (typeof accounts)[number]>();
+      for (const account of accounts) {
+        const current = byCode.get(account.code);
+        if (!current || (current.branchId === null && account.branchId === input.branchId)) {
+          byCode.set(account.code, account);
         }
       }
-
-      const [ins] = await connection.query(
-        "INSERT INTO journal_entries (organizationId,branchId,entryDate,memo,status,createdByUserId) VALUES (?,?,CURDATE(),?,'posted',?)",
-        [input.organizationId, input.branchId, input.memo ?? null, ctx.user.id],
-      );
-      const jeId = Number((ins as { insertId: number }).insertId);
-
       for (const l of input.lines) {
-        await connection.query(
-          "INSERT INTO journal_lines (journalEntryId,accountId,debit,credit) VALUES (?,?,?,?)",
-          [jeId, map.get(l.accountCode), l.debit, l.credit],
+        const account = byCode.get(l.accountCode);
+        if (!account || account.isPostingAllowed !== 1) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `حساب غير موجود أو غير قابل للترحيل في دفتر الأستاذ العام: ${l.accountCode}` });
+        }
+      }
+      const entryGroupId = `finance-journal:${Date.now()}:${ctx.user.id}`;
+      await db.transaction(async tx => {
+        await tx.insert(generalLedgerEntries).values(
+          input.lines.map(l => ({
+            organizationId: input.organizationId,
+            branchId: input.branchId,
+            accountId: byCode.get(l.accountCode)!.id,
+            entryGroupId,
+            debitAmount: l.debit.toFixed(2),
+            creditAmount: l.credit.toFixed(2),
+            sourceType: "manual_journal",
+            sourceId: entryGroupId.slice(0, 80),
+            createdByUserId: ctx.user.id,
+          })),
         );
-      }
-
-      await connection.commit();
-      return { journalEntryId: jeId, posted: true, total: sumD };
-    } catch (error) {
-      try {
-        await connection.rollback();
-      } catch {
-        // Preserve the original posting error; connection cleanup still runs below.
-      }
-      throw error;
-    } finally {
-      connection.release();
-    }
-  }),
+      });
+      return { journalEntryId: entryGroupId, posted: true, total: Math.round(sumD * 100) / 100, systemOfRecord: "general_ledger" as const };
+    }),
 
   trialBalance: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
     assertScope(ctx, input);
-    const pool = getRawPool();
-    const [rows] = await pool.query(
-      `SELECT a.code, a.nameAr, a.type,
-              COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.debit ELSE 0 END),0) debit,
-              COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN l.credit ELSE 0 END),0) credit
-       FROM chart_of_accounts a
-       LEFT JOIN journal_lines l ON l.accountId=a.id
-       LEFT JOIN journal_entries e
-         ON e.id=l.journalEntryId
-        AND e.organizationId=a.organizationId
-        AND e.status='posted'
-       WHERE a.organizationId=?
-       GROUP BY a.id, a.code, a.nameAr, a.type
-       ORDER BY a.code`,
-      [input.organizationId],
-    );
-    const list = rows as Array<{ code: string; nameAr: string; type: string; debit: string; credit: string }>;
-    return { rows: list.map((r) => ({ ...r, debit: Number(r.debit), credit: Number(r.credit), balance: Number(r.debit) - Number(r.credit) })) };
+    const db = await dbOrThrow();
+    const accounts = await db.select().from(generalLedgerAccounts)
+      .where(accountScope(input)).orderBy(generalLedgerAccounts.code);
+    const entries = await db
+      .select({
+        accountId: generalLedgerEntries.accountId,
+        debit: sql<string>`COALESCE(SUM(${generalLedgerEntries.debitAmount}), 0)`,
+        credit: sql<string>`COALESCE(SUM(${generalLedgerEntries.creditAmount}), 0)`,
+      })
+      .from(generalLedgerEntries).where(entryScope(input))
+      .groupBy(generalLedgerEntries.accountId);
+    const totals = new Map(entries.map(row => [row.accountId, row]));
+    const rows = accounts.map(account => {
+      const debit = Number(totals.get(account.id)?.debit ?? 0);
+      const credit = Number(totals.get(account.id)?.credit ?? 0);
+      return { code: account.code, nameAr: account.nameAr, type: account.accountType, debit, credit, balance: Math.round((debit - credit) * 100) / 100 };
+    });
+    return { rows, systemOfRecord: "general_ledger" as const };
   }),
 
-  recordPayment: protectedProcedure.input(scope.extend({
-    direction: z.enum(["in", "out"]),
-    method: z.enum(["cash", "card", "transfer", "wallet"]).default("cash"),
-    amount: z.number().finite().positive(),
-    refType: z.string().max(40).optional(),
-  })).mutation(async ({ ctx, input }) => {
-    assertScope(ctx, input);
-    const pool = getRawPool();
-    const [ins] = await pool.query("INSERT INTO payments (organizationId,branchId,direction,method,amount,refType,createdByUserId) VALUES (?,?,?,?,?,?,?)", [input.organizationId, input.branchId, input.direction, input.method, input.amount, input.refType ?? null, ctx.user.id]);
-    return { paymentId: Number((ins as { insertId: number }).insertId), recorded: true };
-  }),
+  recordPayment: protectedProcedure
+    .input(scope.extend({
+      direction: z.enum(["in", "out"]),
+      method: z.enum(["cash", "card", "transfer", "wallet"]).default("cash"),
+      amount: z.number().finite().positive(),
+      refType: z.string().max(40).optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      assertScope(ctx, input);
+      const db = await dbOrThrow();
+      const cash = await findOrCreateAccount(db, input, {
+        code: "1010", nameAr: "النقدية بالصيدلية", nameEn: "Pharmacy cash",
+        accountType: "asset", normalBalance: "debit",
+      });
+      const clearing = await findOrCreateAccount(db, input, {
+        code: "1990", nameAr: "حساب تسوية المدفوعات", nameEn: "Payments clearing",
+        accountType: "liability", normalBalance: "credit",
+      });
+      const entryGroupId = `finance-payment:${Date.now()}:${ctx.user.id}`;
+      const amount = input.amount.toFixed(2);
+      // Cash book row (legacy payments table) + balanced GL journal against
+      // the payments-clearing account, so cash position and GL agree.
+      const pool = getRawPool();
+      const [ins] = await pool.query(
+        "INSERT INTO payments (organizationId,branchId,direction,method,amount,refType,createdByUserId) VALUES (?,?,?,?,?,?,?)",
+        [input.organizationId, input.branchId, input.direction, input.method, input.amount, input.refType ?? null, ctx.user.id],
+      );
+      await db.insert(generalLedgerEntries).values([
+        {
+          organizationId: input.organizationId, branchId: input.branchId, accountId: cash.id, entryGroupId,
+          debitAmount: input.direction === "in" ? amount : "0.00",
+          creditAmount: input.direction === "in" ? "0.00" : amount,
+          sourceType: "finance_payment", sourceId: entryGroupId.slice(0, 80), createdByUserId: ctx.user.id,
+        },
+        {
+          organizationId: input.organizationId, branchId: input.branchId, accountId: clearing.id, entryGroupId,
+          debitAmount: input.direction === "in" ? "0.00" : amount,
+          creditAmount: input.direction === "in" ? amount : "0.00",
+          sourceType: "finance_payment", sourceId: entryGroupId.slice(0, 80), createdByUserId: ctx.user.id,
+        },
+      ]);
+      return { paymentId: Number((ins as { insertId: number }).insertId), recorded: true, entryGroupId, systemOfRecord: "general_ledger" as const };
+    }),
 
   cashPosition: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
     assertScope(ctx, input);
-    const pool = getRawPool();
-    const [rows] = await pool.query("SELECT direction, COALESCE(SUM(amount),0) total FROM payments WHERE organizationId=? GROUP BY direction", [input.organizationId]);
-    const m = new Map((rows as Array<{ direction: string; total: string }>).map((r) => [r.direction, Number(r.total)]));
-    const inflow = m.get("in") ?? 0, outflow = m.get("out") ?? 0;
-    return { inflow, outflow, net: inflow - outflow };
+    const db = await dbOrThrow();
+    const totals = await cashTotals(db, input);
+    return { ...totals, systemOfRecord: "general_ledger" as const, accountCode: "1010" };
+  }),
+
+  reconciliation: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
+    assertScope(ctx, input);
+    const db = await dbOrThrow();
+    const glRows = await db
+      .select({ debit: generalLedgerEntries.debitAmount, credit: generalLedgerEntries.creditAmount })
+      .from(generalLedgerEntries).where(entryScope(input));
+    const gl = summarizeLedgerTotals(glRows);
+    const cash = await cashTotals(db, input);
+
+    let legacyJournal: ReturnType<typeof summarizeLedgerTotals> | null = null;
+    let payments = { inflow: 0, outflow: 0, net: 0 };
+    try {
+      const pool = getRawPool();
+      const [legacyRows] = await pool.query(
+        `SELECT COALESCE(SUM(l.debit),0) debit, COALESCE(SUM(l.credit),0) credit, COUNT(*) entries
+           FROM journal_lines l JOIN journal_entries e ON e.id = l.journalEntryId
+          WHERE e.organizationId = ? AND e.status = 'posted'`,
+        [input.organizationId],
+      );
+      const legacy = (legacyRows as Array<{ debit: string; credit: string; entries: number }>)[0];
+      legacyJournal = {
+        ...summarizeLedgerTotals([{ debit: Number(legacy?.debit ?? 0), credit: Number(legacy?.credit ?? 0) }]),
+        entries: Number(legacy?.entries ?? 0),
+      };
+      const [paymentRows] = await pool.query(
+        "SELECT direction, COALESCE(SUM(amount),0) total FROM payments WHERE organizationId=? AND branchId=? GROUP BY direction",
+        [input.organizationId, input.branchId],
+      );
+      const byDirection = new Map(
+        (paymentRows as Array<{ direction: string; total: string }>).map(row => [row.direction, Number(row.total)]),
+      );
+      payments = {
+        inflow: byDirection.get("in") ?? 0,
+        outflow: byDirection.get("out") ?? 0,
+        net: Math.round(((byDirection.get("in") ?? 0) - (byDirection.get("out") ?? 0)) * 100) / 100,
+      };
+    } catch {
+      legacyJournal = null;
+    }
+
+    const subledgerRows = await db
+      .select({
+        direction: balanceLedgerEntries.direction,
+        amount: balanceLedgerEntries.amount,
+        approvalStatus: balanceLedgerEntries.approvalStatus,
+      })
+      .from(balanceLedgerEntries)
+      .where(and(
+        eq(balanceLedgerEntries.organizationId, input.organizationId),
+        eq(balanceLedgerEntries.branchId, input.branchId),
+      ));
+    const approved = subledgerRows.filter(row => row.approvalStatus === "approved");
+    const balanceSubledger = {
+      approvedDebit: approved.filter(row => row.direction === "debit").reduce((sum, row) => sum + Number(row.amount), 0),
+      approvedCredit: approved.filter(row => row.direction === "credit").reduce((sum, row) => sum + Number(row.amount), 0),
+      pendingCount: subledgerRows.filter(row => row.approvalStatus === "pending").length,
+      entries: subledgerRows.length,
+    };
+
+    return {
+      systemOfRecord: "general_ledger" as const,
+      gl,
+      legacyJournal,
+      payments,
+      glCashBalance: cash.net,
+      balanceSubledger,
+      discrepancies: ledgerDiscrepancies({
+        gl,
+        legacyJournal,
+        paymentsNet: payments.net,
+        glCashBalance: cash.net,
+      }),
+    };
   }),
 });

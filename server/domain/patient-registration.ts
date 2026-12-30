@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { foldPatientSearchText } from "../../shared/patient-registration";
 
 /**
  * Server-only patient identity crypto (Phase 3).
@@ -74,4 +75,50 @@ export function legacyPatientLookupHash(normalizedValue: string): string {
 
 export function patientLookupHashes(kind: "nationalId" | "phone", normalizedValue: string): string[] {
   return [patientLookupHash(kind, normalizedValue), legacyPatientLookupHash(normalizedValue)];
+}
+
+/**
+ * Blind index for patient name search (P1).
+ *
+ * Names stay AES-256-GCM encrypted; search beyond the old latest-1000
+ * decrypt-scan uses keyed HMAC n-gram tokens (1/2/3-grams of each folded
+ * name word) in healthcare_patient_name_tokens. No plaintext name or
+ * substring is stored — tokens are HMAC-SHA256 under the same clinical
+ * key as the national-ID/phone lookup hashes, so a database leak does
+ * not reveal name fragments without the key. A query token maps to the
+ * hashes that must ALL be present for a candidate (trigrams for length
+ * >= 3, the bigram/unigram for shorter tokens); candidates are then
+ * decrypted server-side and verified with matchesPatientSearch, so
+ * n-gram collisions can never produce a false result.
+ */
+function nameNgramHash(gram: string): string {
+  return createHmac("sha256", clinicalKey())
+    .update(`MEDORA-PATIENT-NAME-NGRAM:${gram}`)
+    .digest("hex");
+}
+
+export function patientNameBlindIndexTokens(fullName: string): string[] {
+  const tokens = new Set<string>();
+  for (const word of foldPatientSearchText(fullName).split(/\s+/).filter(Boolean)) {
+    const chars = Array.from(word);
+    for (const size of [1, 2, 3]) {
+      for (let i = 0; i + size <= chars.length; i++) {
+        tokens.add(nameNgramHash(chars.slice(i, i + size).join("")));
+      }
+    }
+  }
+  return [...tokens];
+}
+
+/** Hashes that must all exist in a patient's blind index for one search token. */
+export function patientSearchTokenHashes(searchToken: string): string[] {
+  const folded = foldPatientSearchText(searchToken);
+  const chars = Array.from(folded);
+  if (!chars.length) return [];
+  if (chars.length < 3) return [nameNgramHash(folded)];
+  const hashes = new Set<string>();
+  for (let i = 0; i + 3 <= chars.length; i++) {
+    hashes.add(nameNgramHash(chars.slice(i, i + 3).join("")));
+  }
+  return [...hashes];
 }

@@ -6,7 +6,7 @@ import { getDb, recordAuthenticationEvent } from "../db";
 import { protectedProcedure, router } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { assertPasswordPolicy, hashInternalPassword, normalizeInternalUsername } from "../domain/internal-auth";
-import { canManageOrganization, canViewOrganizationAudit, ORGANIZATION_CAPABILITIES, ORGANIZATION_ROLES, ROLE_CAPABILITIES } from "../domain/organization-access";
+import { canManageOrganization, canViewEmployeeDirectory, canViewOrganizationAudit, ORGANIZATION_CAPABILITIES, ORGANIZATION_ROLES, ROLE_CAPABILITIES } from "../domain/organization-access";
 import { createEmployeeDirectoryCsv } from "../domain/employee-directory-export";
 
 const organizationTypeSchema = z.enum(["government", "pharmacy", "pharmacy_chain", "distributor", "insurer", "rehabilitation", "hospital", "laboratory", "radiology"]);
@@ -43,6 +43,15 @@ async function requireOrganizationManager(ctx: OrganizationScopeContext, organiz
   if (ctx.user.role === "admin") return db;
   const memberships = await db.select().from(organizationMemberships).where(and(eq(organizationMemberships.userId, ctx.user.id), eq(organizationMemberships.active, 1)));
   if (!canManageOrganization(ctx.user.role, memberships, organizationId)) throw new TRPCError({ code: "FORBIDDEN", message: "Organization management permission required" });
+  return db;
+}
+
+async function requireOrganizationDirectoryReader(ctx: OrganizationScopeContext, organizationId: number) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
+  if (ctx.user.role === "admin") return db;
+  const memberships = await db.select().from(organizationMemberships).where(and(eq(organizationMemberships.userId, ctx.user.id), eq(organizationMemberships.active, 1)));
+  if (!canViewEmployeeDirectory(ctx.user.role, memberships, organizationId)) throw new TRPCError({ code: "FORBIDDEN", message: "Employee directory access denied" });
   return db;
 }
 
@@ -95,18 +104,18 @@ export const organizationsRouter = router({
   }),
 
   branches: protectedProcedure.input(z.object({ organizationId: z.number().int().positive() })).query(async ({ ctx, input }) => {
-    const db = await requireOrganizationManager(ctx, input.organizationId);
+    const db = await requireOrganizationDirectoryReader(ctx, input.organizationId);
     return db.select({ id: branches.id, code: branches.code, nameAr: branches.nameAr, jurisdictionId: branchJurisdictions.jurisdictionId }).from(branches).innerJoin(branchJurisdictions, eq(branchJurisdictions.branchId, branches.id)).where(and(eq(branches.organizationId, input.organizationId), eq(branches.active, 1)));
   }),
 
   employeeDirectory: protectedProcedure.input(z.object({ organizationId: z.number().int().positive() })).query(async ({ ctx, input }) => {
-    const db = await requireOrganizationManager(ctx, input.organizationId);
+    const db = await requireOrganizationDirectoryReader(ctx, input.organizationId);
     const rows = await db.select({ userId: users.id, name: users.name, email: users.email, username: internalCredentials.username, credentialActive: internalCredentials.active, organizationRole: organizationMemberships.organizationRole, membershipActive: organizationMemberships.active, branchId: branches.id, branchName: branches.nameAr }).from(organizationMemberships).innerJoin(users, eq(users.id, organizationMemberships.userId)).innerJoin(internalCredentials, eq(internalCredentials.userId, users.id)).innerJoin(branchUsers, and(eq(branchUsers.userId, users.id), eq(branchUsers.active, 1))).innerJoin(branches, and(eq(branches.id, branchUsers.branchId), eq(branches.organizationId, input.organizationId))).where(eq(organizationMemberships.organizationId, input.organizationId));
     return rows.map(row => ({ ...row, capabilities: ROLE_CAPABILITIES[row.organizationRole as keyof typeof ROLE_CAPABILITIES] ?? [] }));
   }),
 
   employeeDirectoryPage: protectedProcedure.input(employeeDirectoryPageInput).query(async ({ ctx, input }) => {
-    const db = await requireOrganizationManager(ctx, input.organizationId);
+    const db = await requireOrganizationDirectoryReader(ctx, input.organizationId);
     const conditions = [eq(organizationMemberships.organizationId, input.organizationId)];
     if (input.branchId) conditions.push(eq(branches.id, input.branchId));
     if (input.role !== "all") conditions.push(eq(organizationMemberships.organizationRole, input.role));
@@ -214,8 +223,11 @@ export const organizationsRouter = router({
   assertManager: protectedProcedure.input(z.object({ organizationId: z.number().int().positive() })).query(async ({ ctx, input }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
-    if (ctx.user.role === "admin") return { allowed: true };
+    if (ctx.user.role === "admin") return { allowed: true, directoryAllowed: true };
     const memberships = await db.select().from(organizationMemberships).where(and(eq(organizationMemberships.userId, ctx.user.id), eq(organizationMemberships.active, 1)));
-    return { allowed: canManageOrganization(ctx.user.role, memberships, input.organizationId) };
+    return {
+      allowed: canManageOrganization(ctx.user.role, memberships, input.organizationId),
+      directoryAllowed: canViewEmployeeDirectory(ctx.user.role, memberships, input.organizationId),
+    };
   }),
 });

@@ -18,7 +18,7 @@
  *   sits next to the envelope; patient data exists only inside the
  *   encrypted envelope, never in the repo, logs, or the sidecar.
  * - Coverage: every organization-scoped table in drizzle/schema.ts plus
- *   delivery orders/tracking and GP-MAX (123 tables), including users
+ *   delivery orders/tracking and GP-MAX (124 tables), including users
  *   (profile/role only), RBAC, sale/PO/e-prescription/claim lines, clinical,
  *   tax, insurance, HR, WhatsApp opt-ins/messages. Child tables without an
  *   organization column are scoped through their parent row (IN-subquery),
@@ -104,6 +104,7 @@ import {
   healthcareClinicalOrders,
   healthcareEncounters,
   healthcareFacilities,
+  healthcarePatientNameTokens,
   healthcarePatients,
   healthcareReferrals,
   heldInvoices,
@@ -434,7 +435,7 @@ export const BACKUP_EXCLUDED_TABLES: Record<string, string> = {
 };
 
 /**
- * All critical tables (123): fit for a 512 MB instance via chunked reads
+ * All critical tables (124): fit for a 512 MB instance via chunked reads
  * and the loud byte cap; credential tables excluded (above).
  * branchAlerts.organizationId is excluded at SELECT: it exists in the
  * Drizzle schema but no migration created that column, so selecting it
@@ -493,6 +494,7 @@ export const BACKUP_CORE_TABLES: TableSpec[] = [
   { name: "authenticationEvents", table: authenticationEvents, scope: "orgBranch" },
   { name: "healthcareFacilities", table: healthcareFacilities, scope: "orgBranch" },
   { name: "healthcarePatients", table: healthcarePatients, scope: "orgBranch" },
+  { name: "healthcarePatientNameTokens", table: healthcarePatientNameTokens, scope: "orgBranch" },
   { name: "healthcareEncounters", table: healthcareEncounters, scope: "orgBranch" },
   { name: "healthcareAppointments", table: healthcareAppointments, scope: "orgBranch" },
   { name: "healthcareReferrals", table: healthcareReferrals, scope: "org" },

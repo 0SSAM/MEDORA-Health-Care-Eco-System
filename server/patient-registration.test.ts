@@ -15,6 +15,8 @@ import {
   legacyPatientLookupHash,
   patientLookupHash,
   patientLookupHashes,
+  patientNameBlindIndexTokens,
+  patientSearchTokenHashes,
 } from "./domain/patient-registration";
 
 process.env.JWT_SECRET ??= "phase3-patient-registration-test-secret";
@@ -136,5 +138,38 @@ describe("patient identity crypto (server-side only)", () => {
     for (const role of ["auditor", "compliance_officer", "user", "", null, undefined]) {
       expect(isPatientRegistrarRole(role)).toBe(false);
     }
+  });
+});
+
+describe("patient name blind index (P1)", () => {
+  const candidate = (fullName: string, search: string) => {
+    const index = new Set(patientNameBlindIndexTokens(fullName));
+    return patientSearchTokens(search).every(token =>
+      patientSearchTokenHashes(token).every(hash => index.has(hash)),
+    );
+  };
+
+  it("finds Arabic names by folded substring tokens in any order", () => {
+    expect(candidate("أحمد محمد علي حسن", "احمد حسن")).toBe(true);
+    expect(candidate("أحمد محمد علي حسن", "حسن احمد")).toBe(true);
+    expect(candidate("أحمد محمد علي حسن", "محم")).toBe(true); // substring, not just prefix
+    expect(candidate("أحمد محمد علي حسن", "خالد")).toBe(false);
+  });
+
+  it("finds Latin names case-insensitively, including short tokens", () => {
+    expect(candidate("Ahmed Mohamed Ali", "ALI ahmed")).toBe(true);
+    expect(candidate("Ahmed Mohamed Ali", "al")).toBe(true);
+    expect(candidate("Ahmed Mohamed Ali", "a")).toBe(true);
+    expect(candidate("Ahmed Mohamed Ali", "omar")).toBe(false);
+  });
+
+  it("stores only keyed HMAC tokens, never plaintext fragments", () => {
+    const tokens = patientNameBlindIndexTokens("أحمد محمد علي حسن");
+    expect(tokens.length).toBeGreaterThan(10);
+    for (const token of tokens) expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(tokens.join(" ")).not.toContain("احمد");
+    // Deterministic for the same key/name (indexable), distinct per name.
+    expect(patientNameBlindIndexTokens("أحمد محمد علي حسن")).toEqual(tokens);
+    expect(patientNameBlindIndexTokens("خالد محمد علي حسن")).not.toEqual(tokens);
   });
 });

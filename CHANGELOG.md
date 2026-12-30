@@ -1,3 +1,49 @@
+# Changelog — سجل التغييرات
+
+All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
+Single-branch workflow: all work lands on `main` (no side branches).
+
+## 2026-12-30 — P1: navigation, patient search, insurance & ledger consolidation
+- Routing/URL sync: `/pos`, `/operations`, `/finance`, `/sales` and
+  `/workspace/<module>` deep-link to their module (not Overview); in-app
+  navigation pushes the URL and browser back/forward restores the module.
+  `aiInsights` is reachable again (admin/manager, matching the backend
+  management-role gate). Compounding is a real workspace (enterprise-ERP
+  BOM list/approve/obsolete + cost calculator; BOM stock deduction and
+  sterile tracking remain unimplemented and are labelled as such).
+  Standalone pages (`/delivery`, `/attendance`, `/kpi`, `/finance-hub`,
+  `/supply`, `/quality`, `/compliance`, `/icd11`, `/gp-max`, `/whatsapp`,
+  `/admin`) are linked role-filtered from the workspace sidebar.
+- People/HR: the employee directory is embedded in the People workspace;
+  organization managers (operations_manager) and audit roles can view
+  their own organization's directory read-only, while editing roles,
+  account creation, password resets and CSV export still require
+  member-management privilege. `/admin` stays platform-admin only.
+- Patient name search: HMAC 1/2/3-gram blind index
+  (`healthcare_patient_name_tokens`, migration `0066`) over the encrypted
+  name — no plaintext fragments stored. Legacy patients are backfilled
+  lazily on first name search; new registrations write tokens in the
+  same transaction; candidates are decrypt-verified and the response
+  carries a `truncated` flag. Search now covers the whole branch, not
+  the latest 1000 patients. Encrypted backup: 123→124 tables.
+- Insurance consolidation: `insurance_claims` + `insurance_claim_lines`
+  are the system of record (POS draft claims and their lines are visible
+  and transitionable draft→ready→cancelled under a lifecycle state
+  machine; payer-side states stay NOT_CONFIGURED-gated). Members,
+  pre-authorizations, remittances, payer contracts and connector
+  readiness (without credential references) have UI. No external
+  submission was invented.
+- Ledger consolidation: the finance router reads/writes the ERP general
+  ledger (same GL as POS and erp.accounting) for chart of accounts,
+  journals, trial balance and cash position (GL 1010); payments post a
+  balanced GL journal against clearing account 1990. A reconciliation
+  endpoint/UI compares GL vs the legacy journal tables, payments cash
+  book and supplier/customer balance subledger.
+- Docs: this changelog reordered (newest first), HANDOVER refreshed,
+  `docs/README.md` index separating current from historical documents.
+- Dependencies: `installers/electron` electron 44.0.0 → 44.9.1
+  (same change as dependabot PR #150, applied on main).
+
 ## 2026-12-30 — P0b: unified dispensing (توحيد الصرف)
 - One transactional dispense path (`server/domain/unified-dispense.ts`) for POS
   `commitSale`, eRx `dispenseLine`, prescription-intake `dispense`, and manual
@@ -14,6 +60,13 @@
   stock/sale/claim/journal exactly once.
 - POS insurance sales require a patient (claim draft); eRx lines must link a
   catalog item/product before dispensing (fail-closed instead of status-only).
+
+## 2026-12-30 — P0a: backup coverage and demo-driver removal
+- Encrypted backup expanded 17→122 tables (users/RBAC, lines, clinical,
+  tax, insurance, HR, WhatsApp; no credentials/sessions/password hashes),
+  child tables scoped via parent, restore dry-run per-table counts.
+- Demo driver seeding stopped and the exact demo driver deactivated on
+  boot; `seed-delivery` requires `DATABASE_URL` (no hardcoded fallback).
 
 ## 2026-08-28 — 4 suggestions executed
 - (1) Sync: اختبار عقد محرك المزامنة shared/sync-engine.test.ts (LWW + outbox) — أخضر.
@@ -34,11 +87,6 @@
 - إضافة وحدة ICD-11: مخطط drizzle، زراعة (started + full ingest عبر --data)، موجه tRPC (stats/search/getByCode/listChapters)، صفحة /icd11 عربية RTL، ربط e_prescriptions (icd11_code/icd11_version).
 - تنفيذ المزامنة: shared/sync-engine.ts (Outbox + LWW)، drizzle/sync-schema.ts، server/routers/sync.ts (pull/push/stats)، scripts/seed-sync.mjs.
 - اختبار تحقق بصري حي كامل للمسارات (تسجيل دخول + كل القطاعات + ICD-11 + GP MAX) ولقطات شاشة موثقة.
-
-# Changelog — سجل التغييرات
-
-All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
-Single-branch workflow: all work lands on `main` (no side branches).
 
 ## [1.1.0] — 2026-08-28
 

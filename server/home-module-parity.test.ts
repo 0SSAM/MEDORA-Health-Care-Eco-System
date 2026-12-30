@@ -42,7 +42,7 @@ describe("Home module parity", () => {
 
   it("keeps secondary monitoring and governance collapsed until requested", () => {
     expect(homeSource).toContain('<details className="group">');
-    expect(homeSource).toContain('onClick={() => setActive("integrity")}');
+    expect(homeSource).toContain('navigateToModule(allowedModules.some(item => item.id === "antiFraud") ? "antiFraud" : "overview")');
     expect(homeSource).not.toContain('<CardTitle className="text-lg">{t("home.operationsCenter")}</CardTitle>');
   });
 

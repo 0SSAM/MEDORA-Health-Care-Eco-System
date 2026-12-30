@@ -110,3 +110,31 @@ export function isSupportedOrganizationType(value: string) {
     "radiology",
   ].includes(value);
 }
+
+/**
+ * Employee-directory read access (P1): organization managers who are let
+ * into the People workspace (operations_manager) plus audit roles may
+ * *view* the directory of their own organization. Editing roles/branches,
+ * creating accounts, password resets and CSV export still require
+ * manage_members (canManageOrganization) — read access grants none of those.
+ */
+export const DIRECTORY_READER_ROLES = [
+  "owner",
+  "org_admin",
+  "operations_manager",
+  "compliance_officer",
+  "auditor",
+] as const;
+
+export function canViewEmployeeDirectory(
+  userRole: string,
+  memberships: OrganizationMembershipSnapshot[],
+  organizationId: number,
+) {
+  if (userRole === "admin") return true;
+  const membership = isActiveMember(memberships, organizationId);
+  if (!membership) return false;
+  return (DIRECTORY_READER_ROLES as readonly string[]).includes(
+    membership.organizationRole,
+  );
+}

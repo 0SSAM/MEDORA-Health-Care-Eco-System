@@ -913,6 +913,16 @@ export const healthcarePatients = mysqlTable("healthcare_patients", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ mrnIdx: uniqueIndex("healthcare_patients_scope_mrn_idx").on(table.organizationId, table.branchId, table.localMedicalRecordNumber), nationalIdx: index("healthcare_patients_national_hash_idx").on(table.organizationId, table.nationalIdHash) }));
 
+/** HMAC n-gram blind index for encrypted patient names (P1, migration 0066). No plaintext. */
+export const healthcarePatientNameTokens = mysqlTable("healthcare_patient_name_tokens", {
+  id: int("id").autoincrement().primaryKey(),
+  patientId: int("patientId").notNull(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({ patientTokenIdx: uniqueIndex("healthcare_patient_name_tokens_patient_token_idx").on(table.patientId, table.tokenHash), scopeTokenIdx: index("healthcare_patient_name_tokens_scope_token_idx").on(table.organizationId, table.branchId, table.tokenHash) }));
+
 export const healthcareEncounters = mysqlTable("healthcare_encounters", {
   id: int("id").autoincrement().primaryKey(),
   organizationId: int("organizationId").notNull(),

@@ -82,6 +82,11 @@ import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { IntegrationStatusStrip } from "@/components/IntegrationStatusNotice";
 import { describeSearchMatch, smartSearch } from "@/lib/smartSearch";
 import { secondaryModuleTabForRoute } from "@/lib/secondaryModuleRouting";
+import {
+  moduleFromPath,
+  modulePath,
+  standaloneLinksForRole,
+} from "@/lib/workspaceRouting";
 import { isAtLogicalEdge, swipeAction } from "@/lib/sidebarGestures";
 import {
   buildPrescriptionAccessInput,
@@ -109,6 +114,16 @@ import {
 } from "@/components/ui/drawer";
 
 const WhatsAppCenterPage = lazy(() => import("./WhatsAppCenter"));
+const CompoundingWorkspace = lazy(() =>
+  import("@/components/CompoundingWorkspace").then(module => ({
+    default: module.CompoundingWorkspace,
+  }))
+);
+const EmployeeAdministrationWorkspace = lazy(() =>
+  import("@/components/EmployeeAdministrationWorkspace").then(module => ({
+    default: module.EmployeeAdministrationWorkspace,
+  }))
+);
 const PointOfSaleWorkspace = lazy(() =>
   import("@/components/PointOfSaleWorkspace").then(module => ({
     default: module.PointOfSaleWorkspace,
@@ -774,6 +789,7 @@ const organizationModules: Record<string, string[]> = {
     "callCentre",
     "catalog",
     "icd10",
+    "compounding",
     "aiInsights",
     "antiFraud",
   ],
@@ -793,6 +809,7 @@ const organizationModules: Record<string, string[]> = {
     "callCentre",
     "catalog",
     "icd10",
+    "compounding",
     "aiInsights",
     "antiFraud",
   ],
@@ -839,6 +856,8 @@ const organizationModules: Record<string, string[]> = {
     "operations",
     "customerCare",
     "icd10",
+    "compounding",
+    "aiInsights",
     "antiFraud",
   ],
   laboratory: [
@@ -1584,11 +1603,30 @@ export default function Home() {
   const logCaptureRisk = trpc.operations.logCaptureRisk.useMutation().mutate;
   const syncInFlight = useRef(false);
   const recentCaptureRiskAudits = useRef(new Map<CaptureRiskReason, number>());
-  const [active, setActive] = useState(() =>
-    typeof window !== "undefined" && window.location.pathname === "/sales"
-      ? "pos"
+  const [active, setActive] = useState<string>(() =>
+    typeof window !== "undefined"
+      ? (moduleFromPath(window.location.pathname) ?? "overview")
       : "overview"
   );
+  // P1 URL sync: in-app navigation pushes the module deep link and
+  // browser back/forward restores it (popstate). Role/org gating below
+  // still decides whether the module is actually shown.
+  const navigateToModule = useCallback((moduleId: string) => {
+    setActive(moduleId);
+    if (typeof window !== "undefined") {
+      const path = modulePath(moduleId);
+      if (window.location.pathname !== path) {
+        window.history.pushState(null, "", path);
+      }
+    }
+  }, []);
+  useEffect(() => {
+    const onPopState = () => {
+      setActive(moduleFromPath(window.location.pathname) ?? "overview");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -1648,6 +1686,7 @@ export default function Home() {
       security: ["admin", "manager", "pharmacist", "cashier", "user"],
       connectors: ["admin"],
       aiGovernance: ["admin", "manager"],
+      aiInsights: ["admin", "manager"],
       antiFraud: ["admin", "manager"],
       assistant: ["admin", "manager", "pharmacist", "cashier", "user"],
       backup: ["admin", "manager"],
@@ -1679,6 +1718,13 @@ export default function Home() {
     allowedModules.find(item => item.id === active) ??
     allowedModules[0] ??
     modules[0];
+  useEffect(() => {
+    if (!role || allowedModules.some(item => item.id === active)) return;
+    setActive("overview");
+    if (typeof window !== "undefined" && moduleFromPath(window.location.pathname)) {
+      window.history.replaceState(null, "", modulePath("overview"));
+    }
+  }, [active, allowedModules, role]);
   const activeBranchId = localization.branchId;
   const activeJurisdictionId = localization.jurisdictionId;
   const hasCompleteOperationalScope = hasOrganizationBranchJurisdictionScope(
@@ -1826,7 +1872,7 @@ export default function Home() {
   };
   const activateSearchResult = (moduleId: string) => {
     if (!allowedModules.some(item => item.id === moduleId)) return;
-    setActive(moduleId);
+    navigateToModule(moduleId);
     setExpandedTaskModule(moduleId);
     setQuery("");
     setMobileOpen(false);
@@ -2038,20 +2084,20 @@ export default function Home() {
       return;
     }
     if (module === "overview") {
-      setActive("overview");
+      navigateToModule("overview");
       setExpandedTaskModule("overview");
       setQuery("");
       return;
     }
     if (allowedModules.some(item => item.id === module)) {
-      setActive(module);
+      navigateToModule(module);
       setExpandedTaskModule(module);
       setQuery("");
     }
   };
   const activateWorkflow = (module: string, actionIndex = 0) => {
     if (!allowedModules.some(item => item.id === module)) return;
-    setActive(module);
+    navigateToModule(module);
     setExpandedTaskModule(module);
     if (module === "operations")
       setOperationsFocus(
@@ -2488,7 +2534,7 @@ export default function Home() {
                                   openFloatingAssistant();
                                   return;
                                 }
-                                setActive(item.id);
+                                navigateToModule(item.id);
                                 setExpandedTaskModule(
                                   expandedTaskModule === item.id
                                     ? null
@@ -2576,6 +2622,30 @@ export default function Home() {
                   </section>
                 );
               })}
+              {standaloneLinksForRole(role).length > 0 && (
+                <section>
+                  <p className="mb-1 px-3 text-[11px] font-semibold text-slate-500">
+                    {language === "en" ? "Full pages" : "صفحات كاملة"}
+                  </p>
+                  <div className="space-y-1">
+                    {standaloneLinksForRole(role).map(link => (
+                      <a
+                        key={link.path}
+                        href={link.path}
+                        className={cn(
+                          "flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/10 hover:text-white",
+                          isRtl ? "text-right" : "text-left"
+                        )}
+                      >
+                        <FileText className="h-[18px] w-[18px] shrink-0" />
+                        <span className="min-w-0 truncate">
+                          {language === "en" ? link.labelEn : link.labelAr}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                </section>
+              )}
             </nav>
           </div>
           <div className="mt-auto border-t border-white/10 p-4">
@@ -3255,7 +3325,7 @@ export default function Home() {
                 jurisdictionId={activeJurisdictionId}
                 canManage={canSeeManagementSurfaces}
                 onOpenModule={module => {
-                  setActive(module);
+                  navigateToModule(module);
                   setExpandedTaskModule(module);
                   window.setTimeout(
                     () =>
@@ -3703,7 +3773,7 @@ export default function Home() {
                           type="button"
                           variant="ghost"
                           size="sm"
-                          onClick={() => setActive("integrity")}
+                          onClick={() => navigateToModule(allowedModules.some(item => item.id === "antiFraud") ? "antiFraud" : "overview")}
                           className="shrink-0 text-cyan-700"
                         >
                           {t("home.auditTrail")}{" "}
@@ -4063,6 +4133,12 @@ function ModulePanel({
         <WhatsAppCenterPage />
       </LazyWorkspace>
     );
+  if (active === "compounding")
+    return (
+      <LazyWorkspace resetKey={workspaceResetKey}>
+        <CompoundingWorkspace organizationId={organizationId} />
+      </LazyWorkspace>
+    );
   if (active === "catalog") return <CatalogWorkspace />;
   if (active === "icd10") return <NlmIcd10ReferencePanel />;
   if (active === "hardware") return <HardwareWorkspace />;
@@ -4135,6 +4211,23 @@ function ModulePanel({
   if (active === "finance")
     return (
       <div className="space-y-5">
+        <Card className="border-slate-200 bg-slate-50/80 shadow-sm">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <p className="font-semibold text-slate-900">المركز المالي ومطابقة الدفاتر</p>
+              <p className="mt-1 text-sm text-slate-600">
+                دفتر الأستاذ العام (GL) هو سجل النظام الوحيد. افتح المركز المالي
+                لميزان المراجعة ومطابقة الدفتر القديم والنقدية وأرصدة الأطراف.
+              </p>
+            </div>
+            <Button asChild className="gap-2 bg-slate-900">
+              <a href="/finance-hub">
+                <WalletCards className="h-4 w-4" />
+                المركز المالي
+              </a>
+            </Button>
+          </CardContent>
+        </Card>
         <ReportsWorkspace
           organizationId={organizationId}
           jurisdictionId={jurisdictionId}
@@ -4169,11 +4262,14 @@ function ModulePanel({
             <Button asChild className="gap-2 bg-slate-900">
               <a href="/admin">
                 <ShieldCheck className="h-4 w-4" />
-                لوحة الإدارة
+                لوحة الإدارة (للأدمن)
               </a>
             </Button>
           </CardContent>
         </Card>
+        <LazyWorkspace resetKey={workspaceResetKey}>
+          <EmployeeAdministrationWorkspace organizationId={organizationId} />
+        </LazyWorkspace>
         <OrganizationWorkspace organizationId={organizationId} />
         <SecondaryModulesWorkspace
           organizationId={organizationId}
