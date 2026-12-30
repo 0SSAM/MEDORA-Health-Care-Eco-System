@@ -65,6 +65,8 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $zip
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host "MariaDB SHA256: $sha"
+          $pin = (Get-Content packaging/mariadb-pin.json | ConvertFrom-Json).sha256
+          if ($sha -ne $pin) { throw "MariaDB SHA-256 mismatch: $sha" }
           $extract = Join-Path $env:RUNNER_TEMP "mariadb-extract"
           Remove-Item -Recurse -Force $extract -ErrorAction SilentlyContinue
           Expand-Archive -Path $zip -DestinationPath $extract -Force
