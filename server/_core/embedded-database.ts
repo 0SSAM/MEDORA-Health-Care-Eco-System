@@ -774,6 +774,38 @@ export async function deactivateDemoCredentials(url: string): Promise<number> {
   }
 }
 
+/**
+ * Demo delivery-driver removal: older first-boot seeding inserted a demo
+ * driver (exact name + phone 01000000000, status available) that could be
+ * auto-assigned real orders. Seeding no longer creates it; on every boot
+ * deactivate that exact row if present. Safety: exact name AND phone AND
+ * active only — a real driver (different name, even same phone) is never
+ * touched, nothing is deleted (order history keeps its driver reference),
+ * and any failure is fail-soft so boot is never blocked by this cleanup.
+ * Idempotent: later boots match zero rows.
+ */
+export async function deactivateDemoDeliveryDriver(url: string): Promise<number> {
+  let conn: Awaited<ReturnType<typeof createConnection>> | null = null;
+  try {
+    conn = await createConnection({ uri: url });
+    const [tables] = await conn.query(
+      "SELECT COUNT(*) AS count FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_drivers'",
+    );
+    if (Number((tables as Array<{ count: number }>)[0]?.count ?? 0) !== 1) return 0;
+    const [result] = await conn.query(
+      "UPDATE `delivery_drivers` SET active = 0, status = 'offline' WHERE phone = '01000000000' AND name_ar = 'سائق التوصيل التجريبي' AND active = 1",
+    );
+    const affected = Number((result as { affectedRows?: number }).affectedRows ?? 0);
+    if (affected > 0) log(`deactivated seeded demo delivery driver (${affected} row${affected === 1 ? "" : "s"})`);
+    return affected;
+  } catch (error) {
+    warn(`demo delivery driver deactivation skipped: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}`);
+    return 0;
+  } finally {
+    await conn?.end().catch(() => undefined);
+  }
+}
+
 async function databaseAlreadyProvisioned(url: string): Promise<boolean> {
   const conn = await createConnection({ uri: url });
   try {
@@ -797,6 +829,7 @@ async function bootstrapSchemaAndSeedData(): Promise<void> {
   await applyMigrationsSplit(url, { skipTriggers: isTiDbDatabaseUrl(url) });
   await applyJurisdictionRepair();
   await deactivateDemoCredentials(url);
+  await deactivateDemoDeliveryDriver(url);
 
   const markerPath = path.join(DATA_DIR, BOOTSTRAP_MARKER);
   // The marker lives on local disk, which is ephemeral on hosts like Render.

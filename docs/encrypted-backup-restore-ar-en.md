@@ -15,15 +15,42 @@ that never ran on Render.
   `*.manifest.json` holds only counts, per-table SHA-256 checksums, total
   records and size — never row data. Patient data exists only inside the
   encrypted envelope; never in git or logs.
-- **Export | التصدير:** core tables (organization, branches, memberships,
-  products, inventory batches, suppliers, sales, purchase orders, customer
-  profiles, patients, appointments, encounters, e-prescriptions, insurance
-  claims, ledger entries, call tickets, audit logs) read in primary-key
-  chunks — TiDB-safe single-table SELECTs, no triggers, no multi-statement.
-  No silent truncation: exceeding `MEDORA_BACKUP_MAX_BYTES` fails the run
-  loudly (`backup-too-large`) instead of producing a partial backup.
-  Credential tables (users, internal credentials, sessions, password-reset
-  tokens) are never exported, and password/secret/token columns are stripped.
+- **Export | التصدير:** all critical tables — 122 since the P0a expansion
+  (was 17): organization, branches, users (profile/role only), memberships,
+  branch users, NDA acceptances, RBAC permissions/roles/grants, products,
+  catalog, inventory, sales + sale items + returns, held invoices, tax
+  invoices/templates, promotions, suppliers, purchase orders + lines, goods
+  receipts + lines, procurement, customers/CRM/loyalty, patients, encounters,
+  appointments, referrals, facilities, beds, admissions, clinical orders,
+  e-prescriptions + lines, prescription intakes, insurance members/requests/
+  claims + lines/payer contracts/preauthorizations/remittances/appeals,
+  hospital billing, GAHAR, employees/attendance/leave, HR contracts/shifts/
+  reviews, ledger accounts/entries, fiscal periods, cost centers, expenses,
+  inter-branch transfers, cashier shifts/closures, call centre, customer
+  care, delivery zones/drivers/orders/tracking, WhatsApp opt-ins/messages,
+  notifications, reports, compliance/jurisdiction reference, GP-MAX, backup
+  policies/runs and audit/decision/authentication logs. Child tables without
+  an organization column (sale items, e-prescription lines, claim lines, PO
+  lines, ...) are scoped through their parent row; a branch-scoped backup
+  includes org-wide rows (`branchId IS NULL`) but never other branches.
+  Read in primary-key chunks — TiDB-safe single-table SELECTs, no triggers,
+  no multi-statement. No silent truncation: exceeding
+  `MEDORA_BACKUP_MAX_BYTES` fails the run loudly (`backup-too-large`)
+  instead of producing a partial backup.
+  Never exported: internal credentials (password hashes), sessions,
+  password-reset tokens, ICD-11 reference (re-seeded), AI-review scaffold
+  tables (no migration creates them) and device sync state. `users.openId`
+  and any password/secret/token/session/signature/task-uid/file-url column
+  is excluded at SELECT time. Lookup/integrity hashes (phoneHash,
+  nationalIdHash, recordHash) are kept for restore dedupe/audit continuity.
+  Known gaps: `delivery_drivers.user_id/created_at` and attendance
+  geo/biometric columns are not in the Drizzle schema, so they are not
+  exported; accounts must be re-provisioned after a restore (no password
+  hashes in backups, by design).
+  | **التصدير:** كل الجداول الحرجة — 122 جدولًا منذ توسعة P0a (كانت 17) —
+  شاملة المستخدمين (بدون بيانات دخول) والصلاحيات وبنود المبيعات وأوامر
+  الشراء والوصفات والسريري والضريبي والتأمين والموارد البشرية وموافقات
+  ورسائل واتساب. لا تُصدَّر أبدًا كلمات السر أو الجلسات أو رموز الاستعادة.
 - **Storage | التخزين:** S3-compatible object storage when the `S3_*`
   variables are set; otherwise a private local directory
   (`MEDORA_BACKUP_LOCAL_DIR`, mode 0700/0600) for desktop/self-hosted.

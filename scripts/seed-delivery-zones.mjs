@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
- * seed-delivery-zones.mjs — بذرة مناطق التوصيل المصرية + سائق تجريبي
+ * seed-delivery-zones.mjs — بذرة مناطق التوصيل المصرية (بدون أي سائق تجريبي)
  * حزمة MEDORA 2026-08-28 — idempotent.
  * الاستخدام: DATABASE_URL="mysql://..." node scripts/seed-delivery-zones.mjs
  */
 import mysql from "mysql2/promise";
 
-const db = await mysql.createConnection(
-  process.env.DATABASE_URL || "mysql://medora:medora@127.0.0.1:3306/medora"
-);
+// DATABASE_URL is required: deliberately no hardcoded fallback
+// credential/URL, so this script can never silently seed the wrong database.
+if (!process.env.DATABASE_URL) {
+  console.error("SEED_ERROR: DATABASE_URL is required (no hardcoded fallback)");
+  process.exit(1);
+}
+const db = await mysql.createConnection(process.env.DATABASE_URL);
 
 const ZONES = [
   { ar: "القاهرة", en: "Cairo", fee: 45, min: 150, minutes: 45 },
@@ -39,13 +43,12 @@ for (const o of orgs) {
       z++;
     }
   }
-  const [d] = await db.query("SELECT id FROM delivery_drivers WHERE organization_id=? AND phone='01000000000'", [o.id]);
-  if (!d.length) {
-    await db.query(
-      "INSERT INTO delivery_drivers (organization_id,name_ar,phone,vehicle_type,status,active) VALUES (?,?,?,?,?,1)",
-      [o.id, "سائق التوصيل التجريبي", "01000000000", "motorcycle", "available"]
-    );
-  }
 }
-console.log(`[done] مناطق جديدة: ${z} — لكل منشأة ${ZONES.length} منطقة + سائق تجريبي`);
+// No demo driver is seeded. Deactivate the exact demo driver older seeds
+// created (exact name + phone) so it can never be assigned a real order;
+// a real driver with a different name is untouched. Idempotent.
+const [deactivated] = await db.query(
+  "UPDATE delivery_drivers SET active=0, status='offline' WHERE phone='01000000000' AND name_ar='سائق التوصيل التجريبي' AND active=1"
+);
+console.log(`[done] مناطق جديدة: ${z} — لكل منشأة ${ZONES.length} منطقة، سائق تجريبي مُعطَّل: ${deactivated.affectedRows ?? 0}`);
 await db.end();

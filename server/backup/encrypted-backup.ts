@@ -17,9 +17,20 @@
  *   fail-closed. A non-sensitive sidecar manifest (counts/checksums/size)
  *   sits next to the envelope; patient data exists only inside the
  *   encrypted envelope, never in the repo, logs, or the sidecar.
- * - Credential material is never exported: users/internal credentials/
- *   sessions/password-reset tokens are excluded entirely and any
- *   password/secret/token column is stripped from exported rows.
+ * - Coverage: every organization-scoped table in drizzle/schema.ts plus
+ *   delivery orders/tracking and GP-MAX (122 tables), including users
+ *   (profile/role only), RBAC, sale/PO/e-prescription/claim lines, clinical,
+ *   tax, insurance, HR, WhatsApp opt-ins/messages. Child tables without an
+ *   organization column are scoped through their parent row (IN-subquery),
+ *   platform reference tables (jurisdictions, compliance packs/evidence,
+ *   RBAC permissions, GP-MAX layers) are exported as global.
+ * - Credential material is never exported: internal credentials, sessions
+ *   and password-reset tokens are excluded entirely; users.openId and any
+ *   password/secret/token/session/signature/task-uid/file-url column is
+ *   excluded at SELECT time (never even read), and stripped again from
+ *   rows as defence in depth. Lookup/integrity hashes (phoneHash,
+ *   nationalIdHash, recordHash, ...) are kept: they are not credentials
+ *   and a restore needs them for dedupe/audit-chain continuity.
  * - Restore drill is dry-run only: decrypt + checksum + count + scratch
  *   scope validation in memory. It never writes to the live database; a
  *   real restore needs a separate explicit flag and runbook procedure
@@ -29,29 +40,132 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, isNull, or, sql } from "drizzle-orm";
 import {
+  accountingFiscalPeriods,
+  aiInsights,
+  assistantFailureEvents,
   auditLogs,
+  authenticationEvents,
+  automationOutboundEvents,
   backupPolicies,
   backupRuns,
+  balanceLedgerEntries,
+  branchAlerts,
+  branchJurisdictions,
+  branchUsers,
   branches,
+  callInteractions,
+  callQueueMembers,
+  callQueues,
   callTickets,
+  careInteractions,
+  cashClosures,
+  cashierShifts,
+  catalogItems,
+  catalogSyncQueue,
+  complianceEvidence,
+  compliancePacks,
+  complianceRuleAudits,
+  costCenters,
+  creditRequests,
+  crmActivities,
+  crmContacts,
+  crmLeads,
+  crmOpportunities,
+  customerCareCases,
+  customerCareSatisfaction,
+  customerCareTasks,
+  customerMemberships,
   customerProfiles,
+  decisionLogs,
+  deliveryDrivers,
+  deliveryZones,
+  ePrescriptionLines,
   ePrescriptions,
+  employeeAttendance,
+  employeeLeaveRequests,
+  employeeProfiles,
+  expenseDocuments,
+  fraudCases,
+  gaharCorrectiveActions,
+  gaharCriteria,
+  gaharEvidence,
+  gaharQualityIndicators,
+  gaharReadinessProfiles,
+  generalLedgerAccounts,
   generalLedgerEntries,
+  goodsReceiptLines,
+  goodsReceipts,
+  healthcareAdmissions,
   healthcareAppointments,
+  healthcareBeds,
+  healthcareClinicalOrders,
   healthcareEncounters,
+  healthcareFacilities,
   healthcarePatients,
+  healthcareReferrals,
+  heldInvoices,
+  hospitalBillingAccounts,
+  hrContracts,
+  hrPerformanceReviews,
+  hrShifts,
+  insuranceAppeals,
+  insuranceClaimLines,
   insuranceClaims,
+  insuranceMembers,
+  insurancePayerContracts,
+  insurancePreauthorizations,
+  insuranceRemittances,
+  insuranceRequests,
+  interBranchTransferLines,
+  interBranchTransfers,
   inventoryBatches,
+  jurisdictionProfiles,
+  loyaltyMembers,
+  loyaltyTransactions,
+  membershipPlans,
+  ndaAcceptances,
+  notificationReads,
+  notifications,
+  offlineDrafts,
   organizationMemberships,
+  organizationSlaPolicies,
   organizations,
+  otherExpenses,
+  policyKnowledgeArticles,
+  prescriptionIntakes,
+  procurementRequests,
   products,
+  promotions,
+  purchaseOrderLines,
   purchaseOrders,
+  rbacPermissions,
+  rbacRolePermissions,
+  rbacRoles,
+  rbacUserRoles,
+  reportDefinitions,
+  reportDeliveryAttempts,
+  reportRuns,
+  reportTemplates,
+  saleItems,
   sales,
+  salesReturns,
+  scheduledJobs,
   suppliers,
+  taxInvoiceTemplates,
+  taxInvoices,
   users,
+  whatsappMessages,
+  whatsappOptIns,
 } from "../../drizzle/schema";
+import { deliveryOrders, deliveryTrackingEvents } from "../../drizzle/medora-delivery-schema";
+import {
+  GpMaxAssessments,
+  GpMaxCheckpoints,
+  GpMaxLayers,
+  GpMaxRecommendations,
+} from "../../drizzle/gp-max-schema";
 import { hashAuditRecord } from "../domain/internal-auth";
 import { storageDelete, storageGetSignedUrl, storagePut } from "../storage";
 
@@ -269,7 +383,7 @@ export function scratchValidateBackup(payload: BackupPayload) {
 
 /* ---------------- chunked core-table export (TiDB-safe) ---------------- */
 
-const SENSITIVE_COLUMN = /password|secret|token|api[-_]?key|private[-_]?key/i;
+const SENSITIVE_COLUMN = /password|secret|token|api[-_]?key|private[-_]?key|session|signature|taskUid|fileUrl|openId/i;
 
 export function stripSensitiveColumns<T extends Record<string, unknown>>(row: T): T {
   const clean: Record<string, unknown> = {};
@@ -283,28 +397,173 @@ export function stripSensitiveColumns<T extends Record<string, unknown>>(row: T)
 type TableSpec = {
   name: string;
   table: any;
-  scope: "organization" | "org" | "orgBranch";
+  /**
+   * organization: the org row itself. org: organizationId match.
+   * orgBranch: org match and (branch match OR branchId IS NULL — org-wide
+   * rows belong in a branch backup; other branches never leak).
+   * global: platform reference data with no tenant column.
+   * child: no organization column; scoped via fk IN (SELECT parentKey
+   * FROM parent WHERE <parentScope>) so lines/children follow their parent.
+   */
+  scope: "organization" | "org" | "orgBranch" | "global" | "child";
+  fk?: string;
+  parent?: any;
+  parentKey?: string;
+  parentScope?: "org" | "orgBranch" | "global" | "branch";
+  /** Columns never selected (drift/identity), on top of SENSITIVE_COLUMN. */
+  excludeColumns?: string[];
 };
 
-/** Core tables fit for a 512 MB instance; credential tables excluded. */
+/**
+ * Tables deliberately NOT exported, with the reason. Everything else in
+ * drizzle/schema.ts (plus delivery orders/tracking and GP-MAX, which live
+ * in sibling schema files) is in BACKUP_CORE_TABLES below; a contract test
+ * fails if a new schema table is in neither list.
+ */
+export const BACKUP_EXCLUDED_TABLES: Record<string, string> = {
+  internalCredentials: "password hashes — accounts are re-provisioned after restore",
+  internalSessions: "live session hashes",
+  passwordResetTokens: "password-reset token hashes",
+  icd11Codes: "large public reference data, re-seeded by scripts/seed-icd11.mjs",
+  aiReviewRuns: "no migration creates this table (schema scaffold only)",
+  aiReviewFindings: "no migration creates this table (schema scaffold only)",
+  aiReviewRecommendations: "no migration creates this table (schema scaffold only)",
+  syncOutbox: "device sync state, no organization scope",
+  syncMeta: "device sync state, no organization scope",
+};
+
+/**
+ * All critical tables (122): fit for a 512 MB instance via chunked reads
+ * and the loud byte cap; credential tables excluded (above).
+ * branchAlerts.organizationId is excluded at SELECT: it exists in the
+ * Drizzle schema but no migration created that column, so selecting it
+ * would fail the whole backup; the row is scoped via its branch instead.
+ * deliveryDrivers.user_id/created_at and employeeAttendance geo/biometric
+ * columns are not in the Drizzle schema, so they are not exported.
+ */
 export const BACKUP_CORE_TABLES: TableSpec[] = [
   { name: "organization", table: organizations, scope: "organization" },
-  { name: "branches", table: branches, scope: "org" },
   { name: "organizationMemberships", table: organizationMemberships, scope: "org" },
+  { name: "users", table: users, scope: "child", fk: "id", parent: organizationMemberships, parentKey: "userId", parentScope: "org", excludeColumns: ["openId"] },
+  { name: "ndaAcceptances", table: ndaAcceptances, scope: "child", fk: "userId", parent: organizationMemberships, parentKey: "userId", parentScope: "org" },
+  { name: "branches", table: branches, scope: "org" },
+  { name: "branchUsers", table: branchUsers, scope: "child", fk: "branchId", parent: branches, parentKey: "id", parentScope: "branch" },
   { name: "products", table: products, scope: "org" },
   { name: "inventoryBatches", table: inventoryBatches, scope: "orgBranch" },
-  { name: "suppliers", table: suppliers, scope: "orgBranch" },
   { name: "sales", table: sales, scope: "orgBranch" },
-  { name: "purchaseOrders", table: purchaseOrders, scope: "orgBranch" },
-  { name: "customerProfiles", table: customerProfiles, scope: "orgBranch" },
-  { name: "healthcarePatients", table: healthcarePatients, scope: "orgBranch" },
-  { name: "healthcareAppointments", table: healthcareAppointments, scope: "orgBranch" },
-  { name: "healthcareEncounters", table: healthcareEncounters, scope: "orgBranch" },
-  { name: "ePrescriptions", table: ePrescriptions, scope: "orgBranch" },
-  { name: "insuranceClaims", table: insuranceClaims, scope: "orgBranch" },
-  { name: "generalLedgerEntries", table: generalLedgerEntries, scope: "orgBranch" },
-  { name: "callTickets", table: callTickets, scope: "orgBranch" },
+  { name: "promotions", table: promotions, scope: "orgBranch" },
+  { name: "saleItems", table: saleItems, scope: "child", fk: "saleId", parent: sales, parentKey: "id", parentScope: "orgBranch" },
+  { name: "heldInvoices", table: heldInvoices, scope: "orgBranch" },
+  { name: "salesReturns", table: salesReturns, scope: "orgBranch" },
+  { name: "taxInvoices", table: taxInvoices, scope: "orgBranch" },
+  { name: "taxInvoiceTemplates", table: taxInvoiceTemplates, scope: "orgBranch" },
   { name: "auditLogs", table: auditLogs, scope: "orgBranch" },
+  { name: "decisionLogs", table: decisionLogs, scope: "orgBranch" },
+  { name: "organizationSlaPolicies", table: organizationSlaPolicies, scope: "org" },
+  { name: "scheduledJobs", table: scheduledJobs, scope: "orgBranch" },
+  { name: "automationOutboundEvents", table: automationOutboundEvents, scope: "orgBranch" },
+  { name: "backupPolicies", table: backupPolicies, scope: "orgBranch" },
+  { name: "backupRuns", table: backupRuns, scope: "orgBranch" },
+  { name: "branchAlerts", table: branchAlerts, scope: "child", fk: "branchId", parent: branches, parentKey: "id", parentScope: "branch", excludeColumns: ["organizationId"] },
+  { name: "notifications", table: notifications, scope: "orgBranch" },
+  { name: "assistantFailureEvents", table: assistantFailureEvents, scope: "orgBranch" },
+  { name: "notificationReads", table: notificationReads, scope: "child", fk: "notificationId", parent: notifications, parentKey: "id", parentScope: "orgBranch" },
+  { name: "policyKnowledgeArticles", table: policyKnowledgeArticles, scope: "orgBranch" },
+  { name: "prescriptionIntakes", table: prescriptionIntakes, scope: "orgBranch" },
+  { name: "ePrescriptions", table: ePrescriptions, scope: "orgBranch" },
+  { name: "ePrescriptionLines", table: ePrescriptionLines, scope: "child", fk: "prescriptionId", parent: ePrescriptions, parentKey: "id", parentScope: "orgBranch" },
+  { name: "customerProfiles", table: customerProfiles, scope: "orgBranch" },
+  { name: "careInteractions", table: careInteractions, scope: "child", fk: "customerId", parent: customerProfiles, parentKey: "id", parentScope: "orgBranch" },
+  { name: "callTickets", table: callTickets, scope: "orgBranch" },
+  { name: "catalogItems", table: catalogItems, scope: "org" },
+  { name: "catalogSyncQueue", table: catalogSyncQueue, scope: "org" },
+  { name: "jurisdictionProfiles", table: jurisdictionProfiles, scope: "global" },
+  { name: "branchJurisdictions", table: branchJurisdictions, scope: "child", fk: "branchId", parent: branches, parentKey: "id", parentScope: "branch" },
+  { name: "compliancePacks", table: compliancePacks, scope: "global" },
+  { name: "complianceRuleAudits", table: complianceRuleAudits, scope: "child", fk: "packId", parent: compliancePacks, parentKey: "id", parentScope: "global" },
+  { name: "complianceEvidence", table: complianceEvidence, scope: "global" },
+  { name: "offlineDrafts", table: offlineDrafts, scope: "child", fk: "createdByUserId", parent: organizationMemberships, parentKey: "userId", parentScope: "org" },
+  { name: "reportTemplates", table: reportTemplates, scope: "orgBranch" },
+  { name: "reportDefinitions", table: reportDefinitions, scope: "org" },
+  { name: "reportRuns", table: reportRuns, scope: "org" },
+  { name: "reportDeliveryAttempts", table: reportDeliveryAttempts, scope: "org" },
+  { name: "insuranceRequests", table: insuranceRequests, scope: "org" },
+  { name: "authenticationEvents", table: authenticationEvents, scope: "orgBranch" },
+  { name: "healthcareFacilities", table: healthcareFacilities, scope: "orgBranch" },
+  { name: "healthcarePatients", table: healthcarePatients, scope: "orgBranch" },
+  { name: "healthcareEncounters", table: healthcareEncounters, scope: "orgBranch" },
+  { name: "healthcareAppointments", table: healthcareAppointments, scope: "orgBranch" },
+  { name: "healthcareReferrals", table: healthcareReferrals, scope: "org" },
+  { name: "insuranceMembers", table: insuranceMembers, scope: "org" },
+  { name: "insuranceClaims", table: insuranceClaims, scope: "orgBranch" },
+  { name: "insuranceClaimLines", table: insuranceClaimLines, scope: "child", fk: "claimId", parent: insuranceClaims, parentKey: "id", parentScope: "orgBranch" },
+  { name: "healthcareBeds", table: healthcareBeds, scope: "orgBranch" },
+  { name: "healthcareAdmissions", table: healthcareAdmissions, scope: "orgBranch" },
+  { name: "healthcareClinicalOrders", table: healthcareClinicalOrders, scope: "orgBranch" },
+  { name: "insurancePayerContracts", table: insurancePayerContracts, scope: "org" },
+  { name: "insurancePreauthorizations", table: insurancePreauthorizations, scope: "orgBranch" },
+  { name: "insuranceRemittances", table: insuranceRemittances, scope: "orgBranch" },
+  { name: "insuranceAppeals", table: insuranceAppeals, scope: "orgBranch" },
+  { name: "hospitalBillingAccounts", table: hospitalBillingAccounts, scope: "orgBranch" },
+  { name: "gaharReadinessProfiles", table: gaharReadinessProfiles, scope: "orgBranch" },
+  { name: "gaharCriteria", table: gaharCriteria, scope: "child", fk: "profileId", parent: gaharReadinessProfiles, parentKey: "id", parentScope: "orgBranch" },
+  { name: "gaharEvidence", table: gaharEvidence, scope: "child", fk: "profileId", parent: gaharReadinessProfiles, parentKey: "id", parentScope: "orgBranch" },
+  { name: "gaharCorrectiveActions", table: gaharCorrectiveActions, scope: "child", fk: "profileId", parent: gaharReadinessProfiles, parentKey: "id", parentScope: "orgBranch" },
+  { name: "gaharQualityIndicators", table: gaharQualityIndicators, scope: "child", fk: "profileId", parent: gaharReadinessProfiles, parentKey: "id", parentScope: "orgBranch" },
+  { name: "employeeProfiles", table: employeeProfiles, scope: "orgBranch" },
+  { name: "employeeAttendance", table: employeeAttendance, scope: "orgBranch" },
+  { name: "employeeLeaveRequests", table: employeeLeaveRequests, scope: "orgBranch" },
+  { name: "procurementRequests", table: procurementRequests, scope: "orgBranch" },
+  { name: "aiInsights", table: aiInsights, scope: "orgBranch" },
+  { name: "fraudCases", table: fraudCases, scope: "orgBranch" },
+  { name: "crmLeads", table: crmLeads, scope: "orgBranch" },
+  { name: "cashierShifts", table: cashierShifts, scope: "orgBranch" },
+  { name: "cashClosures", table: cashClosures, scope: "orgBranch" },
+  { name: "generalLedgerAccounts", table: generalLedgerAccounts, scope: "orgBranch" },
+  { name: "generalLedgerEntries", table: generalLedgerEntries, scope: "orgBranch" },
+  { name: "accountingFiscalPeriods", table: accountingFiscalPeriods, scope: "orgBranch" },
+  { name: "costCenters", table: costCenters, scope: "orgBranch" },
+  { name: "otherExpenses", table: otherExpenses, scope: "orgBranch" },
+  { name: "expenseDocuments", table: expenseDocuments, scope: "orgBranch" },
+  { name: "interBranchTransfers", table: interBranchTransfers, scope: "org" },
+  { name: "interBranchTransferLines", table: interBranchTransferLines, scope: "org" },
+  { name: "membershipPlans", table: membershipPlans, scope: "org" },
+  { name: "loyaltyMembers", table: loyaltyMembers, scope: "org" },
+  { name: "loyaltyTransactions", table: loyaltyTransactions, scope: "orgBranch" },
+  { name: "customerMemberships", table: customerMemberships, scope: "org" },
+  { name: "suppliers", table: suppliers, scope: "orgBranch" },
+  { name: "purchaseOrders", table: purchaseOrders, scope: "orgBranch" },
+  { name: "purchaseOrderLines", table: purchaseOrderLines, scope: "child", fk: "purchaseOrderId", parent: purchaseOrders, parentKey: "id", parentScope: "orgBranch" },
+  { name: "goodsReceipts", table: goodsReceipts, scope: "orgBranch" },
+  { name: "goodsReceiptLines", table: goodsReceiptLines, scope: "child", fk: "goodsReceiptId", parent: goodsReceipts, parentKey: "id", parentScope: "orgBranch" },
+  { name: "balanceLedgerEntries", table: balanceLedgerEntries, scope: "orgBranch" },
+  { name: "creditRequests", table: creditRequests, scope: "orgBranch" },
+  { name: "crmContacts", table: crmContacts, scope: "orgBranch" },
+  { name: "crmOpportunities", table: crmOpportunities, scope: "orgBranch" },
+  { name: "crmActivities", table: crmActivities, scope: "orgBranch" },
+  { name: "hrContracts", table: hrContracts, scope: "orgBranch" },
+  { name: "hrShifts", table: hrShifts, scope: "orgBranch" },
+  { name: "hrPerformanceReviews", table: hrPerformanceReviews, scope: "orgBranch" },
+  { name: "callQueues", table: callQueues, scope: "orgBranch" },
+  { name: "callQueueMembers", table: callQueueMembers, scope: "orgBranch" },
+  { name: "callInteractions", table: callInteractions, scope: "orgBranch" },
+  { name: "customerCareCases", table: customerCareCases, scope: "orgBranch" },
+  { name: "customerCareTasks", table: customerCareTasks, scope: "orgBranch" },
+  { name: "customerCareSatisfaction", table: customerCareSatisfaction, scope: "orgBranch" },
+  { name: "rbacPermissions", table: rbacPermissions, scope: "global" },
+  { name: "rbacRoles", table: rbacRoles, scope: "org" },
+  { name: "rbacRolePermissions", table: rbacRolePermissions, scope: "child", fk: "roleId", parent: rbacRoles, parentKey: "id", parentScope: "org" },
+  { name: "rbacUserRoles", table: rbacUserRoles, scope: "org" },
+  { name: "deliveryZones", table: deliveryZones, scope: "org" },
+  { name: "deliveryDrivers", table: deliveryDrivers, scope: "org" },
+  { name: "whatsappOptIns", table: whatsappOptIns, scope: "orgBranch" },
+  { name: "whatsappMessages", table: whatsappMessages, scope: "orgBranch" },
+  { name: "deliveryOrders", table: deliveryOrders, scope: "org" },
+  { name: "deliveryTrackingEvents", table: deliveryTrackingEvents, scope: "child", fk: "deliveryId", parent: deliveryOrders, parentKey: "id", parentScope: "org" },
+  { name: "gpMaxLayers", table: GpMaxLayers, scope: "global" },
+  { name: "gpMaxCheckpoints", table: GpMaxCheckpoints, scope: "child", fk: "layerId", parent: GpMaxLayers, parentKey: "id", parentScope: "global" },
+  { name: "gpMaxAssessments", table: GpMaxAssessments, scope: "org" },
+  { name: "gpMaxRecommendations", table: GpMaxRecommendations, scope: "child", fk: "assessmentId", parent: GpMaxAssessments, parentKey: "id", parentScope: "org" },
 ];
 
 export function backupChunkRows(env: NodeJS.ProcessEnv = process.env): number {
@@ -319,9 +578,61 @@ export function backupMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
   return Math.floor(parsed);
 }
 
+/** Columns selected for a spec: everything except sensitive/excluded. */
+export function backupSelectColumns(spec: TableSpec): Record<string, unknown> {
+  const excluded = new Set(spec.excludeColumns ?? []);
+  const columns: Record<string, unknown> = {};
+  for (const [name, column] of Object.entries(getTableColumns(spec.table))) {
+    if (excluded.has(name) || SENSITIVE_COLUMN.test(name)) continue;
+    columns[name] = column;
+  }
+  return columns;
+}
+
+function orgBranchCondition(table: any, scope: BackupScope) {
+  const conditions = [eq(table.organizationId, scope.organizationId)];
+  if (scope.branchId !== null) {
+    // Org-wide rows (branchId IS NULL: WhatsApp opt-ins, policies, ...)
+    // belong in a branch backup; rows of other branches never leak.
+    conditions.push(or(eq(table.branchId, scope.branchId), isNull(table.branchId)) as never);
+  }
+  return conditions;
+}
+
+function specConditions(spec: TableSpec, scope: BackupScope, lastId: number) {
+  const conditions: unknown[] = [gt(spec.table.id, lastId)];
+  if (spec.scope === "organization") {
+    conditions.push(eq(spec.table.id, scope.organizationId));
+  } else if (spec.scope === "org") {
+    conditions.push(eq(spec.table.organizationId, scope.organizationId));
+  } else if (spec.scope === "orgBranch") {
+    conditions.push(...orgBranchCondition(spec.table, scope));
+  } else if (spec.scope === "child") {
+    const parent = spec.parent;
+    const parentConditions: unknown[] = [];
+    if (spec.parentScope === "org") {
+      parentConditions.push(eq(parent.organizationId, scope.organizationId));
+    } else if (spec.parentScope === "orgBranch") {
+      parentConditions.push(...orgBranchCondition(parent, scope));
+    } else if (spec.parentScope === "branch") {
+      parentConditions.push(eq(parent.organizationId, scope.organizationId));
+      if (scope.branchId !== null) parentConditions.push(eq(parent.id, scope.branchId));
+    }
+    const where = parentConditions.length
+      ? sql` WHERE ${and(...(parentConditions as never[]))}`
+      : sql``;
+    conditions.push(
+      sql`${spec.table[spec.fk as string]} IN (SELECT ${parent[spec.parentKey as string]} FROM ${parent}${where})`
+    );
+  }
+  // "global": platform reference data, no tenant filter.
+  return conditions;
+}
+
 /**
- * Export every core table in primary-key chunks. No silent truncation:
+ * Export every critical table in primary-key chunks. No silent truncation:
  * either all rows are exported or the run fails with backup-too-large.
+ * Sensitive columns are excluded at SELECT time and stripped again after.
  */
 export async function exportCoreTables(
   db: any,
@@ -336,19 +647,10 @@ export async function exportCoreTables(
     const rows: Record<string, unknown>[] = [];
     let lastId = 0;
     for (;;) {
-      const conditions = [gt(spec.table.id, lastId)];
-      if (spec.scope === "organization") {
-        conditions.push(eq(spec.table.id, scope.organizationId));
-      } else {
-        conditions.push(eq(spec.table.organizationId, scope.organizationId));
-        if (spec.scope === "orgBranch" && scope.branchId !== null) {
-          conditions.push(eq(spec.table.branchId, scope.branchId));
-        }
-      }
       const batch = await db
-        .select()
+        .select(backupSelectColumns(spec))
         .from(spec.table)
-        .where(and(...conditions))
+        .where(and(...(specConditions(spec, scope, lastId) as never[])))
         .orderBy(asc(spec.table.id))
         .limit(chunk);
       if (!batch.length) break;

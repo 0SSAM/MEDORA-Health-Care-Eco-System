@@ -9,11 +9,16 @@ import {
   branches,
   healthcarePatients,
   organizations,
+  saleItems,
   users,
   products,
+  whatsappOptIns,
 } from "../drizzle/schema";
 import {
+  BACKUP_CORE_TABLES,
+  BACKUP_EXCLUDED_TABLES,
   backupEncryptionStatus,
+  backupSelectColumns,
   backupStorageMode,
   cronDueMinute,
   cronMatches,
@@ -75,7 +80,12 @@ function fakeDb(tableRows: Map<unknown, Record<string, unknown>[]>) {
           return chain;
         },
         limit(n: number) {
-          if (fields && table === auditLogs) {
+          if (
+            fields &&
+            table === auditLogs &&
+            Object.keys(fields as object).length === 1 &&
+            "recordHash" in (fields as object)
+          ) {
             return Promise.resolve([{ recordHash: "previous-hash" }]);
           }
           if (table === backupRuns) return Promise.resolve(tableRows.get(backupRuns) ?? []);
@@ -164,8 +174,19 @@ describe("encrypted backup envelope", () => {
 
   it("strips credential columns from exported rows", () => {
     expect(
-      stripSensitiveColumns({ id: 1, passwordHash: "x", apiToken: "y", name: "ok" })
-    ).toEqual({ id: 1, name: "ok" });
+      stripSensitiveColumns({
+        id: 1,
+        passwordHash: "x",
+        apiToken: "y",
+        sessionHash: "s",
+        signatureHex: "sig",
+        scheduleCronTaskUid: "uid",
+        fileUrl: "https://example.invalid/?sig=1",
+        openId: "oid",
+        phoneHash: "lookup-hash-kept",
+        name: "ok",
+      })
+    ).toEqual({ id: 1, phoneHash: "lookup-hash-kept", name: "ok" });
   });
 });
 
@@ -402,5 +423,98 @@ describe("backupRunErrorCode", () => {
     expect(backupRunErrorCode(new Error("backup-encryption-key-missing"))).toBe("backup-encryption-key-missing");
     expect(backupRunErrorCode("weird secret value with spaces")).toBe("weird");
     expect(backupRunErrorCode(null)).toBe("backup-failed");
+  });
+});
+
+describe("expanded backup coverage (P0a)", () => {
+  it("covers 122 tables incl. users/RBAC/lines/clinical/tax/insurance/HR/WhatsApp, never credentials/sessions", () => {
+    const names = BACKUP_CORE_TABLES.map(spec => spec.name);
+    expect(names).toHaveLength(122);
+    expect(new Set(names).size).toBe(122);
+    for (const required of [
+      "users", "organizationMemberships", "branchUsers", "ndaAcceptances",
+      "rbacPermissions", "rbacRoles", "rbacRolePermissions", "rbacUserRoles",
+      "saleItems", "salesReturns", "taxInvoices", "taxInvoiceTemplates",
+      "purchaseOrderLines", "goodsReceipts", "goodsReceiptLines",
+      "ePrescriptions", "ePrescriptionLines", "prescriptionIntakes",
+      "healthcareFacilities", "healthcareReferrals", "healthcareBeds",
+      "healthcareAdmissions", "healthcareClinicalOrders", "hospitalBillingAccounts",
+      "insuranceMembers", "insuranceClaimLines", "insurancePayerContracts",
+      "insurancePreauthorizations", "insuranceRemittances", "insuranceAppeals",
+      "employeeProfiles", "employeeAttendance", "employeeLeaveRequests",
+      "hrContracts", "hrShifts", "hrPerformanceReviews",
+      "whatsappOptIns", "whatsappMessages",
+      "deliveryZones", "deliveryDrivers", "deliveryOrders", "deliveryTrackingEvents",
+      "generalLedgerAccounts", "accountingFiscalPeriods", "backupPolicies",
+    ]) {
+      expect(names, required).toContain(required);
+    }
+    for (const forbidden of ["internalCredentials", "internalSessions", "passwordResetTokens"]) {
+      expect(names).not.toContain(forbidden);
+      expect(BACKUP_EXCLUDED_TABLES[forbidden]).toBeTruthy();
+    }
+  });
+
+  it("excludes secret/identity columns at SELECT time", () => {
+    const columnsFor = (name: string) =>
+      Object.keys(backupSelectColumns(BACKUP_CORE_TABLES.find(spec => spec.name === name)!));
+    expect(columnsFor("users")).not.toContain("openId");
+    expect(columnsFor("users")).toContain("email");
+    expect(columnsFor("branchAlerts")).not.toContain("organizationId");
+    expect(columnsFor("automationOutboundEvents")).not.toContain("signatureHex");
+    expect(columnsFor("scheduledJobs")).not.toContain("scheduleCronTaskUid");
+    expect(columnsFor("backupRuns")).not.toContain("taskUid");
+    expect(columnsFor("expenseDocuments")).not.toContain("fileUrl");
+    for (const spec of BACKUP_CORE_TABLES) {
+      for (const column of Object.keys(backupSelectColumns(spec))) {
+        expect(column, `${spec.name}.${column}`).not.toMatch(
+          /password|secret|token|session|signature|taskUid|fileUrl|openId/i
+        );
+      }
+    }
+  });
+
+  it("exports child/WhatsApp/user rows and restore drill reports per-table counts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "medora-backup-test-"));
+    const env = { MEDORA_BACKUP_ENCRYPTION_KEY: testKeyEnv, MEDORA_BACKUP_LOCAL_DIR: dir };
+    const db = fakeDb(
+      new Map<unknown, Record<string, unknown>[]>([
+        [organizations, [{ id: 1, name: "Org" }]],
+        [users, [{ id: 7, name: "Synthetic User", email: "u@example.invalid", role: "pharmacist", openId: "must-not-export" }]],
+        [saleItems, [{ id: 11, saleId: 3, productId: 4, quantity: "2" }]],
+        [whatsappOptIns, [{ id: 13, organizationId: 1, branchId: null, phoneMasked: "***2501", status: "opted_in" }]],
+      ])
+    );
+    const result = await executeBackupRun(
+      db,
+      { id: 1, organizationId: 1, branchId: null, retentionDays: 30 },
+      { idempotencyKey: "manual-test-p0a", actorUserId: 9, trigger: "manual", env }
+    );
+    expect(result).toMatchObject({ status: "verified", recordCount: 4 });
+    const envelope = await readFile(join(dir, result.manifestKey));
+    expect(envelope.toString("utf8")).not.toContain("must-not-export");
+    const sidecar = JSON.parse(await readFile(join(dir, sidecarKey(result.manifestKey)), "utf8"));
+    expect(sidecar.tables).toHaveLength(122);
+    expect(sidecar.tables.find((t: any) => t.name === "saleItems")).toMatchObject({ count: 1 });
+    expect(sidecar.tables.find((t: any) => t.name === "whatsappOptIns")).toMatchObject({ count: 1 });
+
+    const drill = await runRestoreDrill(
+      db,
+      { id: result.id, organizationId: 1, branchId: null, manifestKey: result.manifestKey, manifestSha256: result.manifestSha256 },
+      9,
+      env
+    );
+    expect(drill.mode).toBe("dry-run");
+    expect(drill.liveDatabaseTouched).toBe(false);
+    expect(drill.totalRecords).toBe(4);
+    expect(drill.tables).toHaveLength(122);
+    expect(drill.scratch.perTable).toMatchObject({
+      organization: 1,
+      users: 1,
+      saleItems: 1,
+      whatsappOptIns: 1,
+      whatsappMessages: 0,
+    });
+    expect(drill.scratch.checkedRows).toBe(4);
   });
 });
