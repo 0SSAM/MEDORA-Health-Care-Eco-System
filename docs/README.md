@@ -8,7 +8,7 @@ the code, `CHANGELOG.md`, `HANDOVER.md` and the current documents win.
 
 | Document | Covers |
 | --- | --- |
-| [`../README.md`](../README.md) | Product overview, downloads (v1.6.0), quick start |
+| [`../README.md`](../README.md) | Product overview, downloads (v1.7.0), quick start |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Release/phase history, newest first (P1, P0b, P0a, …) |
 | [`../HANDOVER.md`](../HANDOVER.md) | Current state, systems of record, open items |
 | [`architecture.md`](architecture.md) | System architecture |

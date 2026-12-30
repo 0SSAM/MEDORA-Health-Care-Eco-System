@@ -1,6 +1,6 @@
 # MEDORA handover — تسليم المشروع
 
-Last refreshed: 2026-12-31 (hospital operations + EG/SA/OM country packs, unreleased after 1.6.0). This file describes the current
+Last refreshed: 2026-12-31 (1.7.0: pharmacy completeness for all pharmacy types in EG/SA/OM, hospital operations, country packs; live /api/health reports 1.7.0). This file describes the current
 state; dated audit/report files under `docs/` are historical snapshots
 (see `docs/README.md`).
 
@@ -23,8 +23,10 @@ Drizzle/MySQL-compatible TiDB).
   `main`; fixes land directly on `main` (no side branches, no
   force-push). Migrations run at boot (`medora_migrations` tracking,
   TiDB-safe statement splitting, triggers skipped on TiDB).
-- Release v1.5.0: Android APK, single-file Windows Setup, iOS source
-  (iPhone install via the live PWA). Only newest binaries are kept.
+- Release v1.7.0: Android APK (versionCode 8, signed), single-file Windows
+  Setup (bundled MariaDB, standalone local-first), iOS source (iPhone
+  install via the live PWA). Only newest binaries are kept; hashes in
+  downloads/README.md. Pharmacy operations: docs/pharmacy-operations.md.
 
 ## Systems of record (consolidated in P0b/P1)
 

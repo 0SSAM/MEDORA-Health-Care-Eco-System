@@ -3,7 +3,7 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
-## Unreleased — pharmacy completeness (all pharmacy types, EG/SA/OM)
+## 1.7.0 — pharmacy completeness (all pharmacy types, EG/SA/OM) + hospital operations + country packs
 - Pharmacy operations (migration `0070`, router `pharmacyOps`, workspace
   "Pharmacy Operations / عمليات الصيدلية"): branch pharmacy-type profiles
   (independent, chain, hospital inpatient/outpatient, specialty, online,
@@ -41,7 +41,7 @@ Single-branch workflow: all work lands on `main` (no side branches).
   submission remains NOT_CONFIGURED everywhere; see
   `docs/pharmacy-operations.md`.
 
-## Unreleased — hospital operations + EG/SA/OM country packs
+### Also in 1.7.0 — hospital operations + EG/SA/OM country packs
 - Hospital operations (migration `0068`, UI modules Emergency & Triage /
   Vitals & MAR / Facility Operations): emergency triage queue
   (clinician-entered priority 1-5, encrypted chief complaint, wait-target
