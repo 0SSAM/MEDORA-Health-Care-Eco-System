@@ -32,6 +32,7 @@ import { financeRouter } from "./routers/finance";
 import { compoundingRouter } from "./routers/compounding";
 import { hospitalOperationsRouter } from "./routers/hospital-operations";
 import { countryPacksRouter } from "./routers/country-packs";
+import { pharmacyOperationsRouter } from "./routers/pharmacy-operations";
 import { supplyChainRouter } from "./routers/supplyChain";
 import { purchasingRouter } from "./routers/purchasing";
 import { deliveryRouter } from "./routers/delivery";
@@ -374,6 +375,7 @@ export const appRouter = router({
   compounding: compoundingRouter,
   hospitalOps: hospitalOperationsRouter,
   countryPacks: countryPacksRouter,
+  pharmacyOps: pharmacyOperationsRouter,
   supplyChain: supplyChainRouter,
   purchasing: purchasingRouter,
   reference: router({

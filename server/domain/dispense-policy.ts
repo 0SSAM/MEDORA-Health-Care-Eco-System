@@ -7,7 +7,7 @@
  * FEFO allocation, journal shape, and permission rule exist exactly once.
  */
 
-export type DispensePaymentMethod = "cash" | "meeza" | "instapay" | "insurance";
+export type DispensePaymentMethod = "cash" | "meeza" | "instapay" | "insurance" | "card" | "bank_transfer" | "wallet" | "cod" | "credit";
 export type DispenseSource = "pos" | "erx" | "intake" | "manual";
 
 /** Dispensing is a pharmacist act; POS cashiers keep their existing sale role. */
@@ -77,6 +77,9 @@ export const DISPENSE_GL_ACCOUNTS = {
   insuranceReceivable: { code: "1130", nameAr: "مستحقات شركات التأمين", nameEn: "Insurance receivables", accountType: "asset", normalBalance: "debit" },
   salesRevenue: { code: "4010", nameAr: "إيرادات مبيعات الأدوية", nameEn: "Medicine sales revenue", accountType: "revenue", normalBalance: "credit" },
   salesDiscounts: { code: "4020", nameAr: "خصومات المبيعات", nameEn: "Sales discounts", accountType: "revenue", normalBalance: "debit" },
+  costOfGoodsSold: { code: "5010", nameAr: "تكلفة البضاعة المباعة", nameEn: "Cost of goods sold", accountType: "expense", normalBalance: "debit" },
+  inventory: { code: "1210", nameAr: "مخزون الأدوية", nameEn: "Medicine inventory", accountType: "asset", normalBalance: "debit" },
+  customerCredit: { code: "1140", nameAr: "مديونية العملاء", nameEn: "Customer credit receivables", accountType: "asset", normalBalance: "debit" },
 } as const;
 
 export type DispenseGlAccountKey = keyof typeof DISPENSE_GL_ACCOUNTS;
@@ -92,14 +95,14 @@ export interface JournalLinePlan {
  *   Dr cash | electronic payments | insurance receivable  (net total)
  *   Dr sales discounts                                    (if any)
  *     Cr sales revenue                                    (subtotal)
- * COGS/inventory lines are omitted: neither products nor inventory_batches
- * carry a unit cost, so inventing one would corrupt the ledger. Add them
- * here once batch cost exists.
+ * COGS/inventory lines are added only when every allocation carries a
+ * known batch unit cost (0070); inventing a cost would corrupt the ledger.
  */
 export function planDispenseJournal(input: {
   paymentMethod: DispensePaymentMethod;
   subtotal: number;
   discountAmount: number;
+  costAmount?: number;
 }): JournalLinePlan[] {
   const subtotal = roundMoney(input.subtotal);
   const discount = roundMoney(input.discountAmount);
@@ -110,13 +113,20 @@ export function planDispenseJournal(input: {
   const debitAccount: DispenseGlAccountKey =
     input.paymentMethod === "insurance"
       ? "insuranceReceivable"
-      : input.paymentMethod === "cash"
-        ? "cash"
-        : "electronicPayments";
+      : input.paymentMethod === "credit"
+        ? "customerCredit"
+        : input.paymentMethod === "cash" || input.paymentMethod === "cod"
+          ? "cash"
+          : "electronicPayments";
   const lines: JournalLinePlan[] = [];
   if (total > 0) lines.push({ accountKey: debitAccount, debitAmount: total, creditAmount: 0 });
   if (discount > 0) lines.push({ accountKey: "salesDiscounts", debitAmount: discount, creditAmount: 0 });
   if (subtotal > 0) lines.push({ accountKey: "salesRevenue", debitAmount: 0, creditAmount: subtotal });
+  const cost = roundMoney(input.costAmount ?? 0);
+  if (cost > 0) {
+    lines.push({ accountKey: "costOfGoodsSold", debitAmount: cost, creditAmount: 0 });
+    lines.push({ accountKey: "inventory", debitAmount: 0, creditAmount: cost });
+  }
   const debit = roundMoney(lines.reduce((sum, line) => sum + line.debitAmount, 0));
   const credit = roundMoney(lines.reduce((sum, line) => sum + line.creditAmount, 0));
   if (debit !== credit) throw new Error("Dispense journal is not balanced");

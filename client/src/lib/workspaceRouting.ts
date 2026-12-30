@@ -21,6 +21,7 @@ export const WORKSPACE_MODULE_IDS = [
   "clinicalCare",
   "facilityOps",
   "countryPacks",
+  "pharmacyOps",
   "finance",
   "promotions",
   "people",

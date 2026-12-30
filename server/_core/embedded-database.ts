@@ -762,7 +762,7 @@ async function applyMigrationsSplit(
           warn(`migration ${entry.tag}: already applied (${code}), resuming`);
         }
       }
-      await conn.query("INSERT INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
+      await conn.query("INSERT IGNORE INTO `medora_migrations` (`tag`) VALUES (?)", [entry.tag]);
       log(`migration applied: ${entry.tag}`);
     }
   } finally {

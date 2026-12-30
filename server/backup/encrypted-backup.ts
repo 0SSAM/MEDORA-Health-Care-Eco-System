@@ -18,7 +18,7 @@
  *   sits next to the envelope; patient data exists only inside the
  *   encrypted envelope, never in the repo, logs, or the sidecar.
  * - Coverage: every organization-scoped table in drizzle/schema.ts plus
- *   delivery orders/tracking and GP-MAX (140 tables), including users
+ *   delivery orders/tracking and GP-MAX (165 tables), including users
  *   (profile/role only), RBAC, sale/PO/e-prescription/claim lines, clinical,
  *   tax, insurance, HR, WhatsApp opt-ins/messages. Child tables without an
  *   organization column are scoped through their parent row (IN-subquery),
@@ -175,6 +175,31 @@ import {
   taxInvoiceTemplates,
   taxInvoices,
   users,
+  adverseEventReports,
+  clinicalScreeningRules,
+  controlledRegisterEntries,
+  datamatrixScanLog,
+  dispensingChecks,
+  formularyItems,
+  patientMedicationProfiles,
+  patientMedications,
+  pharmacistInterventions,
+  pharmacyBranchProfiles,
+  pharmacyPriceHistory,
+  pharmacyProfiles,
+  pharmacyServiceBookings,
+  recallActions,
+  recallCampaigns,
+  refillPlans,
+  stockMovements,
+  stocktakeLines,
+  stocktakeSessions,
+  stockTransferRequests,
+  substitutionRecords,
+  supplierInvoices,
+  wardStock,
+  wardStockRequestLines,
+  wardStockRequests,
   whatsappMessages,
   whatsappOptIns,
 } from "../../drizzle/schema";
@@ -452,7 +477,7 @@ export const BACKUP_EXCLUDED_TABLES: Record<string, string> = {
 };
 
 /**
- * All critical tables (140): fit for a 512 MB instance via chunked reads
+ * All critical tables (165): fit for a 512 MB instance via chunked reads
  * and the loud byte cap; credential tables excluded (above).
  * branchAlerts.organizationId is excluded at SELECT: it exists in the
  * Drizzle schema but no migration created that column, so selecting it
@@ -597,6 +622,31 @@ export const BACKUP_CORE_TABLES: TableSpec[] = [
   { name: "whatsappMessages", table: whatsappMessages, scope: "orgBranch" },
   { name: "deliveryOrders", table: deliveryOrders, scope: "org" },
   { name: "deliveryTrackingEvents", table: deliveryTrackingEvents, scope: "child", fk: "deliveryId", parent: deliveryOrders, parentKey: "id", parentScope: "org" },
+  { name: "pharmacyBranchProfiles", table: pharmacyBranchProfiles, scope: "orgBranch" },
+  { name: "stockMovements", table: stockMovements, scope: "orgBranch" },
+  { name: "stocktakeSessions", table: stocktakeSessions, scope: "orgBranch" },
+  { name: "stocktakeLines", table: stocktakeLines, scope: "orgBranch" },
+  { name: "patientMedicationProfiles", table: patientMedicationProfiles, scope: "orgBranch" },
+  { name: "patientMedications", table: patientMedications, scope: "orgBranch" },
+  { name: "clinicalScreeningRules", table: clinicalScreeningRules, scope: "orgBranch" },
+  { name: "pharmacistInterventions", table: pharmacistInterventions, scope: "orgBranch" },
+  { name: "dispensingChecks", table: dispensingChecks, scope: "orgBranch" },
+  { name: "refillPlans", table: refillPlans, scope: "orgBranch" },
+  { name: "controlledRegisterEntries", table: controlledRegisterEntries, scope: "orgBranch" },
+  { name: "recallCampaigns", table: recallCampaigns, scope: "orgBranch" },
+  { name: "recallActions", table: recallActions, scope: "orgBranch" },
+  { name: "adverseEventReports", table: adverseEventReports, scope: "orgBranch" },
+  { name: "pharmacyServiceBookings", table: pharmacyServiceBookings, scope: "orgBranch" },
+  { name: "formularyItems", table: formularyItems, scope: "orgBranch" },
+  { name: "wardStockRequests", table: wardStockRequests, scope: "orgBranch" },
+  { name: "wardStockRequestLines", table: wardStockRequestLines, scope: "orgBranch" },
+  { name: "supplierInvoices", table: supplierInvoices, scope: "orgBranch" },
+  { name: "pharmacyPriceHistory", table: pharmacyPriceHistory, scope: "orgBranch" },
+  { name: "substitutionRecords", table: substitutionRecords, scope: "orgBranch" },
+  { name: "pharmacyProfiles", table: pharmacyProfiles, scope: "orgBranch" },
+  { name: "stockTransferRequests", table: stockTransferRequests, scope: "org" },
+  { name: "wardStock", table: wardStock, scope: "orgBranch" },
+  { name: "datamatrixScanLog", table: datamatrixScanLog, scope: "orgBranch" },
   { name: "gpMaxLayers", table: GpMaxLayers, scope: "global" },
   { name: "gpMaxCheckpoints", table: GpMaxCheckpoints, scope: "child", fk: "layerId", parent: GpMaxLayers, parentKey: "id", parentScope: "global" },
   { name: "gpMaxAssessments", table: GpMaxAssessments, scope: "org" },

@@ -15,7 +15,7 @@
     },
     {
       "path": "drizzle/schema.ts",
-      "sha256": "e82e2ec62eba975d36368f89327ca8c84720030f8395ea646bf6f4a7dc1bccef"
+      "sha256": "1818ae83504c778d839964bc081cdc8a191e1b3d7937257d9cc6cef4c19772f6"
     },
     {
       "path": "drizzle/0054_solid_wallow.sql",
@@ -27,7 +27,7 @@
     },
     {
       "path": "client/src/pages/Home.tsx",
-      "sha256": "ea5d03d91a2381eb7ce294858c699797a749da31b90a9b09766cf68a89bd3175"
+      "sha256": "4c5e12bbf40c1b7e73b966d52abadde387bf1499370c3e95ebae1aa4a8eef2af"
     },
     {
       "path": "client/src/components/ScreenCaptureProtection.tsx",
@@ -50,5 +50,5 @@
       "sha256": "066c9a1c19186986b8c7c536ec32a2a650628e0168ac38dc665ade7c8da1e7bd"
     }
   ],
-  "generatedAt": "2026-12-27T14:44:27.000Z"
+  "generatedAt": "2026-12-31T00:00:00.000Z"
 }

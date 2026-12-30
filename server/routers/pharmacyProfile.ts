@@ -71,7 +71,18 @@ export const pharmacyProfileRouter = router({
     .input(scope.extend({ raw: z.string().min(6).max(200) }))
     .mutation(async ({ ctx, input }) => {
       assertScope(ctx, input);
-      return parseGs1DataMatrix(input.raw);
+      const parsed = parseGs1DataMatrix(input.raw);
+      const pool = getRawPool();
+      await pool.query(
+        "INSERT INTO datamatrix_scan_log (organizationId,branchId,gtin,serial,batch,expiry,valid,scannedByUserId) VALUES (?,?,?,?,?,?,?,?)",
+        [input.organizationId, input.branchId, parsed.gtin, parsed.serial, parsed.batch,
+         parsed.expiry, parsed.valid ? 1 : 0, ctx.user?.id ?? 0],
+      );
+      return {
+        ...parsed,
+        serial: parsed.serial ? `•••${parsed.serial.slice(-4)}` : null,
+        persisted: true as const,
+      };
     }),
 
   /** GAHAR readiness scorecard. */

@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { auditLogs, balanceLedgerEntries, branchAlerts, branchJurisdictions, branchUsers, branches, cashierShifts, creditRequests, customerProfiles, decisionLogs, goodsReceiptLines, goodsReceipts, inventoryBatches, organizationMemberships, products, purchaseOrderLines, purchaseOrders, reportTemplates, sales, suppliers } from "../../drizzle/schema";
+import { auditLogs, balanceLedgerEntries, branchAlerts, branchJurisdictions, branchUsers, branches, cashierShifts, creditRequests, customerProfiles, decisionLogs, controlledRegisterEntries, goodsReceiptLines, goodsReceipts, inventoryBatches, organizationMemberships, products, purchaseOrderLines, pharmacyPriceHistory, purchaseOrders, reportTemplates, sales, stockMovements, suppliers } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { protectedProcedure, router } from "../_core/trpc";
 import { hashAuditRecord } from "../domain/internal-auth";
@@ -102,11 +102,117 @@ export const procurementRouter = router({
     }),
   }),
   receiving: router({
-    post: protectedProcedure.input(scopeSchema.extend({ purchaseOrderId: z.number().int().positive(), receiptNumber: z.string().trim().min(3).max(80), idempotencyKey: z.string().trim().min(12).max(180), lines: z.array(z.object({ purchaseOrderLineId: z.number().int().positive(), productId: z.number().int().positive(), batchNumber: z.string().trim().min(1).max(80), expiryDate: z.coerce.date(), quantity: z.coerce.number().positive().finite(), unitCost: z.coerce.number().nonnegative().finite() })).min(1).max(500) })).mutation(async ({ ctx, input }) => {
+    post: protectedProcedure.input(scopeSchema.extend({ purchaseOrderId: z.number().int().positive(), receiptNumber: z.string().trim().min(3).max(80), idempotencyKey: z.string().trim().min(12).max(180), lines: z.array(z.object({ purchaseOrderLineId: z.number().int().positive(), productId: z.number().int().positive(), batchNumber: z.string().trim().min(1).max(80), expiryDate: z.coerce.date(), quantity: z.coerce.number().positive().finite(), unitCost: z.coerce.number().nonnegative().finite(), locationCode: z.string().trim().max(80).optional() })).min(1).max(500), allowExpiredQuarantine: z.boolean().default(false) })).mutation(async ({ ctx, input }) => {
       const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); await assertScope(db, ctx.user.id, ctx.user.role, input); const existing = (await db.select({ id: goodsReceipts.id, status: goodsReceipts.status }).from(goodsReceipts).where(and(eq(goodsReceipts.organizationId, input.organizationId), eq(goodsReceipts.branchId, input.branchId), eq(goodsReceipts.idempotencyKey, input.idempotencyKey))).limit(1))[0]; if (existing) return { goodsReceiptId: existing.id, status: existing.status, idempotentReplay: true } as const;
       const order = (await db.select().from(purchaseOrders).where(and(eq(purchaseOrders.id, input.purchaseOrderId), eq(purchaseOrders.organizationId, input.organizationId), eq(purchaseOrders.branchId, input.branchId))).limit(1))[0]; if (!order || !["approved", "partially_received"].includes(order.status)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن استلام أمر غير معتمد" });
       const orderLines = await db.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.purchaseOrderId, order.id)); const byId = new Map(orderLines.map(line => [line.id, line])); for (const line of input.lines) { const poLine = byId.get(line.purchaseOrderLineId); if (!poLine || poLine.productId !== line.productId || Number(poLine.receivedQuantity) + line.quantity > Number(poLine.orderedQuantity) + 0.000001) throw new TRPCError({ code: "BAD_REQUEST", message: "كمية الاستلام تتجاوز الكمية المعتمدة أو أن السطر خارج أمر الشراء" }); }
-      const receiptId = await db.transaction(async tx => { const result = await tx.insert(goodsReceipts).values({ organizationId: input.organizationId, branchId: input.branchId, jurisdictionId: input.jurisdictionId, purchaseOrderId: order.id, receiptNumber: input.receiptNumber.toUpperCase(), idempotencyKey: input.idempotencyKey, status: "posted", receivedByUserId: ctx.user.id, postedAt: new Date() }); const id = Number(result[0].insertId); await tx.insert(goodsReceiptLines).values(input.lines.map(line => ({ goodsReceiptId: id, purchaseOrderLineId: line.purchaseOrderLineId, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3), unitCost: line.unitCost.toFixed(2) }))); for (const line of input.lines) { const poLine = byId.get(line.purchaseOrderLineId)!; await tx.update(purchaseOrderLines).set({ receivedQuantity: (Number(poLine.receivedQuantity) + line.quantity).toFixed(3) }).where(eq(purchaseOrderLines.id, poLine.id)); const existingBatch = (await tx.select().from(inventoryBatches).where(and(eq(inventoryBatches.organizationId, input.organizationId), eq(inventoryBatches.branchId, input.branchId), eq(inventoryBatches.productId, line.productId), eq(inventoryBatches.batchNumber, line.batchNumber), eq(inventoryBatches.expiryDate, line.expiryDate))).limit(1))[0]; if (existingBatch) await tx.update(inventoryBatches).set({ quantityOnHand: (Number(existingBatch.quantityOnHand) + line.quantity).toFixed(3) }).where(eq(inventoryBatches.id, existingBatch.id)); else await tx.insert(inventoryBatches).values({ organizationId: input.organizationId, branchId: input.branchId, jurisdictionId: input.jurisdictionId, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantityOnHand: line.quantity.toFixed(3) }); } const nextStatus = orderLines.every(line => Number(line.receivedQuantity) + input.lines.filter(item => item.purchaseOrderLineId === line.id).reduce((sum, item) => sum + item.quantity, 0) >= Number(line.orderedQuantity) - 0.000001) ? "received" : "partially_received"; await tx.update(purchaseOrders).set({ status: nextStatus }).where(eq(purchaseOrders.id, order.id)); return id; });
+      if (!input.allowExpiredQuarantine && input.lines.some(line => line.expiryDate.getTime() < Date.now())) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن استلام تشغيلة منتهية إلا كحجر صحي صريح" });
+      const receiptId = await db.transaction(async tx => {
+        const result = await tx.insert(goodsReceipts).values({
+          organizationId: input.organizationId, branchId: input.branchId,
+          jurisdictionId: input.jurisdictionId, purchaseOrderId: order.id,
+          receiptNumber: input.receiptNumber.toUpperCase(),
+          idempotencyKey: input.idempotencyKey, status: "posted",
+          receivedByUserId: ctx.user.id, postedAt: new Date(),
+        });
+        const id = Number(result[0].insertId);
+        await tx.insert(goodsReceiptLines).values(input.lines.map(line => ({
+          goodsReceiptId: id, purchaseOrderLineId: line.purchaseOrderLineId,
+          productId: line.productId, batchNumber: line.batchNumber,
+          expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3),
+          unitCost: line.unitCost.toFixed(2),
+        })));
+        for (const line of input.lines) {
+          const poLine = byId.get(line.purchaseOrderLineId)!;
+          await tx.update(purchaseOrderLines).set({
+            receivedQuantity: (Number(poLine.receivedQuantity) + line.quantity).toFixed(3),
+          }).where(eq(purchaseOrderLines.id, poLine.id));
+          const product = (await tx.select().from(products)
+            .where(eq(products.id, line.productId)).limit(1))[0];
+          const expired = line.expiryDate.getTime() < Date.now();
+          const batchStatus = expired ? "quarantined" as const : "available" as const;
+          const existingBatch = (await tx.select().from(inventoryBatches).where(and(
+            eq(inventoryBatches.organizationId, input.organizationId),
+            eq(inventoryBatches.branchId, input.branchId),
+            eq(inventoryBatches.productId, line.productId),
+            eq(inventoryBatches.batchNumber, line.batchNumber),
+            eq(inventoryBatches.expiryDate, line.expiryDate),
+          )).limit(1))[0];
+          let batchId: number;
+          const before = existingBatch ? Number(existingBatch.quantityOnHand) : 0;
+          if (existingBatch) {
+            batchId = existingBatch.id;
+            await tx.update(inventoryBatches).set({
+              quantityOnHand: (before + line.quantity).toFixed(3),
+              status: existingBatch.status === "available" ? batchStatus : existingBatch.status,
+              locationCode: line.locationCode ?? existingBatch.locationCode,
+              supplierId: order.supplierId,
+              unitCost: line.unitCost.toFixed(3),
+              receivedAt: new Date(),
+            }).where(eq(inventoryBatches.id, existingBatch.id));
+          } else {
+            const inserted = await tx.insert(inventoryBatches).values({
+              organizationId: input.organizationId, branchId: input.branchId,
+              jurisdictionId: input.jurisdictionId, productId: line.productId,
+              batchNumber: line.batchNumber, expiryDate: line.expiryDate,
+              quantityOnHand: line.quantity.toFixed(3), status: batchStatus,
+              locationCode: line.locationCode, supplierId: order.supplierId,
+              unitCost: line.unitCost.toFixed(3), reservedQuantity: "0.000",
+              receivedAt: new Date(),
+            });
+            batchId = Number(inserted[0].insertId);
+          }
+          await tx.insert(stockMovements).values({
+            organizationId: input.organizationId, branchId: input.branchId,
+            jurisdictionId: input.jurisdictionId, productId: line.productId, batchId,
+            movementType: expired ? "quarantine" : "receipt",
+            quantityDelta: line.quantity.toFixed(3),
+            quantityBefore: before.toFixed(3),
+            quantityAfter: (before + line.quantity).toFixed(3),
+            unitCost: line.unitCost.toFixed(3),
+            sourceType: "goods_receipt", sourceId: String(id),
+            reason: expired ? "Expired receipt quarantined" : undefined,
+            idempotencyKey: `goods-receipt:${id}:${line.purchaseOrderLineId}:${batchId}`,
+            createdByUserId: ctx.user.id,
+          });
+          if (product && ["controlled", "narcotic"].includes(product.scheduleClass) && !expired) {
+            const previous = (await tx.select().from(controlledRegisterEntries).where(and(
+              eq(controlledRegisterEntries.organizationId, input.organizationId),
+              eq(controlledRegisterEntries.branchId, input.branchId),
+              eq(controlledRegisterEntries.productId, line.productId),
+            )).orderBy(desc(controlledRegisterEntries.id)).limit(1))[0];
+            await tx.insert(controlledRegisterEntries).values({
+              organizationId: input.organizationId, branchId: input.branchId,
+              productId: line.productId, batchId, entryType: "receipt",
+              quantityDelta: line.quantity.toFixed(3),
+              balanceAfter: (Number(previous?.balanceAfter ?? 0) + line.quantity).toFixed(3),
+              sourceType: "goods_receipt", sourceId: String(id),
+              idempotencyKey: `controlled-receipt:${id}:${line.purchaseOrderLineId}:${batchId}`,
+              createdByUserId: ctx.user.id,
+            });
+          }
+          if (product && Number(product.costPrice ?? -1) !== line.unitCost) {
+            await tx.update(products).set({ costPrice: line.unitCost.toFixed(3) })
+              .where(eq(products.id, product.id));
+            await tx.insert(pharmacyPriceHistory).values({
+              organizationId: input.organizationId, branchId: input.branchId,
+              productId: product.id, countryCode: product.countryCode,
+              currencyCode: order.currencyCode,
+              oldCostPrice: product.costPrice, newCostPrice: line.unitCost.toFixed(3),
+              oldSellingPrice: product.officialPrice, newSellingPrice: product.officialPrice,
+              reason: "Goods receipt cost", sourceReference: `goods_receipt:${id}`,
+              effectiveAt: new Date(), createdByUserId: ctx.user.id,
+            });
+          }
+        }
+        const nextStatus = orderLines.every(line =>
+          Number(line.receivedQuantity)
+          + input.lines.filter(item => item.purchaseOrderLineId === line.id)
+            .reduce((sum, item) => sum + item.quantity, 0)
+          >= Number(line.orderedQuantity) - 0.000001) ? "received" : "partially_received";
+        await tx.update(purchaseOrders).set({ status: nextStatus }).where(eq(purchaseOrders.id, order.id));
+        return id;
+      });
       await audit(db, ctx.user.id, input, "goods_receipt_posted", "goods_receipt", receiptId); return { goodsReceiptId: receiptId, status: "posted" as const, idempotentReplay: false };
     }),
   }),

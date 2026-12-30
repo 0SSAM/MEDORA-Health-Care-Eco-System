@@ -3,18 +3,26 @@ import { resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   auditLogs,
+  clinicalScreeningRules,
+  controlledRegisterEntries,
   dispenseRecords,
+  dispensingChecks,
   ePrescriptionLines,
   ePrescriptions,
+  formularyItems,
   generalLedgerAccounts,
   generalLedgerEntries,
   insuranceClaimLines,
   insuranceClaims,
   insuranceMembers,
   inventoryBatches,
+  patientMedicationProfiles,
+  patientMedications,
   products,
+  refillPlans,
   saleItems,
   sales,
+  stockMovements,
 } from "../../drizzle/schema";
 import { allocateFefo, canDispense, planDispenseJournal } from "./dispense-policy";
 import {
@@ -42,6 +50,14 @@ const TABLE_NAMES = new Map<unknown, string>([
   [ePrescriptionLines, "ePrescriptionLines"],
   [ePrescriptions, "ePrescriptions"],
   [auditLogs, "auditLogs"],
+  [formularyItems, "formularyItems"],
+  [patientMedicationProfiles, "patientMedicationProfiles"],
+  [patientMedications, "patientMedications"],
+  [clinicalScreeningRules, "clinicalScreeningRules"],
+  [stockMovements, "stockMovements"],
+  [controlledRegisterEntries, "controlledRegisterEntries"],
+  [dispensingChecks, "dispensingChecks"],
+  [refillPlans, "refillPlans"],
 ]);
 
 interface RecordedOp {
@@ -134,6 +150,10 @@ const product = {
   nameAr: "دواء اختبار",
   officialPrice: "100.00",
   active: 1,
+  requiresPrescription: 0,
+  scheduleClass: "otc",
+  ingredientCodesJson: null,
+  therapeuticGroup: null,
 };
 
 const baseInput: UnifiedDispenseInput = {
@@ -213,9 +233,11 @@ describe("executeUnifiedDispense", () => {
     const fake = fakeDb(fefoQueues());
     const result = await executeUnifiedDispense(fake.db, baseInput);
     expect(result.allocations).toEqual([
-      { productId: 900, batchId: 901, quantity: 2, unit: "وحدة", unitPrice: 100 },
-      { productId: 900, batchId: 902, quantity: 1, unit: "وحدة", unitPrice: 100 },
+      { productId: 900, batchId: 901, quantity: 2, unit: "وحدة", unitPrice: 100, unitCost: null, quantityBefore: 2 },
+      { productId: 900, batchId: 902, quantity: 1, unit: "وحدة", unitPrice: 100, unitCost: null, quantityBefore: 10 },
     ]);
+    expect(fake.inserts("stockMovements")[0].values).toHaveLength(2);
+    expect(fake.inserts("dispensingChecks")).toHaveLength(1);
     expect(result.totalAmount).toBe(300);
     expect(fake.inserts("sales")).toHaveLength(1);
     expect(fake.inserts("saleItems")[0].values).toHaveLength(2);
@@ -237,7 +259,14 @@ describe("executeUnifiedDispense", () => {
 
   it("rejects oversell via the conditional decrement and writes no sale", async () => {
     const fake = fakeDb(
-      { dispenseRecords: [[]], products: [[product]] },
+      {
+        dispenseRecords: [[]], products: [[product]],
+        inventoryBatches: [[{
+          id: 901, productId: 900, batchNumber: "B1", status: "available",
+          expiryDate: new Date(Date.now() + 86400000), quantityOnHand: "5",
+          reservedQuantity: "0", unitCost: "40.000",
+        }]],
+      },
       [0], // conditional UPDATE matched no row: stock was taken concurrently
     );
     await expect(
@@ -286,6 +315,74 @@ describe("executeUnifiedDispense", () => {
       executeUnifiedDispense(fake.db, { ...baseInput, patientId: undefined }),
     ).rejects.toBeInstanceOf(DispenseError);
     expect(fake.transactions).toBe(0);
+  });
+
+  it("blocks Rx-only sale without evidence, allows pharmacist override, blocks cashier override", async () => {
+    const rxProduct = { ...product, requiresPrescription: 1, scheduleClass: "rx" };
+    const blocked = fakeDb({ dispenseRecords: [[]], products: [[rxProduct]] });
+    await expect(executeUnifiedDispense(blocked.db, {
+      ...baseInput, source: "pos", paymentMethod: "cash", patientId: undefined,
+      prescriptionId: undefined, actorRole: "pharmacist",
+    })).rejects.toMatchObject({ code: "PRESCRIPTION_REQUIRED" });
+
+    const cashier = fakeDb({ dispenseRecords: [[]], products: [[rxProduct]] });
+    await expect(executeUnifiedDispense(cashier.db, {
+      ...baseInput, source: "pos", paymentMethod: "cash", patientId: undefined,
+      prescriptionId: undefined, actorRole: "cashier",
+      safetyOverrideReason: "Pharmacist verified paper prescription at counter",
+    })).rejects.toMatchObject({ code: "PRESCRIPTION_REQUIRED" });
+  });
+
+  it("blocks controlled sale without patient/witness/evidence", async () => {
+    const controlledProduct = { ...product, requiresPrescription: 1, scheduleClass: "controlled" };
+    const fake = fakeDb({ dispenseRecords: [[]], products: [[controlledProduct]] });
+    await expect(executeUnifiedDispense(fake.db, {
+      ...baseInput, source: "pos", paymentMethod: "cash", patientId: undefined,
+      prescriptionId: undefined, actorRole: "pharmacist",
+      safetyOverrideReason: "Override must never bypass controlled gate",
+    })).rejects.toMatchObject({ code: "CONTROLLED_REQUIREMENTS" });
+  });
+
+  it("blocks explicit quarantined/expired batch", async () => {
+    const fake = fakeDb({
+      dispenseRecords: [[]], products: [[product]],
+      inventoryBatches: [[{
+        id: 901, productId: 900, batchNumber: "Q1", status: "quarantined",
+        expiryDate: new Date(Date.now() + 86400000), quantityOnHand: "5",
+      }]],
+    });
+    await expect(executeUnifiedDispense(fake.db, {
+      ...baseInput, paymentMethod: "cash", lines: [{ productId: 900, batchId: 901, quantity: 1 }],
+    })).rejects.toMatchObject({ code: "BATCH_NOT_DISPENSABLE" });
+  });
+
+  it("blocks non-formulary product", async () => {
+    const fake = fakeDb({
+      dispenseRecords: [[]], products: [[product]],
+      formularyItems: [[{ id: 1, productId: 900, branchId: 9, status: "non_formulary", priorAuthorizationRequired: 0 }]],
+    });
+    await expect(executeUnifiedDispense(fake.db, {
+      ...baseInput, paymentMethod: "cash",
+    })).rejects.toMatchObject({ code: "FORMULARY_RESTRICTED" });
+  });
+
+  it("blocks major verified clinical screening finding", async () => {
+    const candidate = { ...product, ingredientCodesJson: JSON.stringify(["ing-a"]) };
+    const fake = fakeDb({
+      dispenseRecords: [[]], products: [[candidate]],
+      patientMedicationProfiles: [[{
+        allergyCodesJson: JSON.stringify(["ing-a"]), conditionCodesJson: "[]",
+        pregnancyStatus: "unknown", renalImpairment: 0, hepaticImpairment: 0,
+      }]],
+      patientMedications: [[]],
+      clinicalScreeningRules: [[{
+        ruleType: "allergy", leftCode: "ing-a", rightCode: null, severity: "major",
+        messageAr: "حساسية موثقة", active: 1, verifiedByUserId: 1, verifiedAt: new Date(),
+      }]],
+    });
+    await expect(executeUnifiedDispense(fake.db, {
+      ...baseInput, paymentMethod: "cash", actorRole: "pharmacist",
+    })).rejects.toMatchObject({ code: "CLINICAL_SCREENING_BLOCK" });
   });
 
   it("advances the e-prescription line inside the same transaction", async () => {

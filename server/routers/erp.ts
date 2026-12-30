@@ -3,7 +3,7 @@ import { parseCookie } from "../_core/cookies";
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { COOKIE_NAME } from "@shared/const";
-import { prescriptionIntakes, ePrescriptions, ePrescriptionLines, healthcarePatients, scheduledJobs, customerProfiles, careInteractions, callTickets, catalogItems, catalogSyncQueue, offlineDrafts, salesReturns, taxInvoices, taxInvoiceTemplates, complianceEvidence, compliancePacks, jurisdictionProfiles, branchJurisdictions, branchUsers, inventoryBatches, products, promotions, sales, saleItems, branches, organizations, organizationMemberships, auditLogs, decisionLogs, heldInvoices, cashierShifts, cashClosures, generalLedgerAccounts, generalLedgerEntries, accountingFiscalPeriods, costCenters, otherExpenses, expenseDocuments, interBranchTransfers, interBranchTransferLines, loyaltyMembers, loyaltyTransactions, membershipPlans, customerMemberships } from "../../drizzle/schema";
+import { prescriptionIntakes, ePrescriptions, ePrescriptionLines, healthcarePatients, scheduledJobs, customerProfiles, careInteractions, callTickets, catalogItems, catalogSyncQueue, offlineDrafts, salesReturns, taxInvoices, taxInvoiceTemplates, complianceEvidence, compliancePacks, jurisdictionProfiles, branchJurisdictions, branchUsers, inventoryBatches, products, promotions, sales, saleItems, branches, organizations, organizationMemberships, auditLogs, decisionLogs, heldInvoices, cashierShifts, cashClosures, generalLedgerAccounts, generalLedgerEntries, accountingFiscalPeriods, costCenters, otherExpenses, expenseDocuments, interBranchTransfers, interBranchTransferLines, loyaltyMembers, loyaltyTransactions, membershipPlans, customerMemberships, substitutionRecords } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createHeartbeatJob } from "../_core/heartbeat";
 import { z } from "zod";
@@ -31,6 +31,8 @@ import { assessConsumerReturn, assertReturnPolicyConfigured } from "../domain/co
 import { safeErrorLabel } from "../domain/safe-error";
 import { canViewFinancialData } from "../domain/organization-access";
 import { DispenseError, executeUnifiedDispense } from "../domain/unified-dispense";
+import { encryptPatientValue } from "../domain/patient-registration";
+import { substitutionAllowed } from "../domain/pharmacy-operations-policy";
 
 async function getUserBranchIds(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, userId: number, role: string) {
   if (role === "admin") return null;
@@ -299,20 +301,21 @@ export const erpRouter = router({
         const organizationId = await getBranchOrganizationId(db, input.branchId);
         const productFilters = [eq(products.organizationId, organizationId), eq(products.jurisdictionId, input.jurisdictionId), eq(products.active, 1), ...(input.query.trim() ? [or(like(products.nameAr, `%${input.query.trim()}%`), like(products.nameEn, `%${input.query.trim()}%`), like(products.sku, `%${input.query.trim()}%`), like(products.barcode, `%${input.query.trim()}%`))] : [])];
         const productRows = await db.select().from(products).where(and(...productFilters)).limit(100);
-        const result: Array<{ productId: number; batchId: number; sku: string; barcode: string | null; nameAr: string; nameEn: string | null; unitPrice: number; batchNumber: string; expiryDate: Date; quantityOnHand: number; unit: string }> = [];
+        const result: Array<{ productId: number; batchId: number; sku: string; barcode: string | null; nameAr: string; nameEn: string | null; unitPrice: number; batchNumber: string; expiryDate: Date; quantityOnHand: number; unit: string; requiresPrescription: boolean; scheduleClass: string; storageCondition: string; genericName: string | null; strength: string | null; dosageForm: string | null }> = [];
         for (const product of productRows) {
           if (!product.catalogItemId) continue;
           const catalog = (await db.select({ verificationStatus: catalogItems.verificationStatus }).from(catalogItems).where(and(eq(catalogItems.id, product.catalogItemId), eq(catalogItems.organizationId, organizationId), eq(catalogItems.jurisdictionId, input.jurisdictionId))).limit(1))[0];
           if (!catalog || catalog.verificationStatus !== "VERIFIED") continue;
-          const batches = await db.select().from(inventoryBatches).where(and(eq(inventoryBatches.productId, product.id), eq(inventoryBatches.organizationId, organizationId), eq(inventoryBatches.branchId, input.branchId), eq(inventoryBatches.jurisdictionId, input.jurisdictionId), sql`${inventoryBatches.quantityOnHand} > 0`)).orderBy(inventoryBatches.expiryDate).limit(8);
-          for (const batch of batches) result.push({ productId: product.id, batchId: batch.id, sku: product.sku, barcode: product.barcode, nameAr: product.nameAr, nameEn: product.nameEn, unitPrice: Number(product.officialPrice), batchNumber: batch.batchNumber, expiryDate: batch.expiryDate, quantityOnHand: Number(batch.quantityOnHand), unit: "وحدة" });
+          const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+          const batches = await db.select().from(inventoryBatches).where(and(eq(inventoryBatches.productId, product.id), eq(inventoryBatches.organizationId, organizationId), eq(inventoryBatches.branchId, input.branchId), eq(inventoryBatches.jurisdictionId, input.jurisdictionId), eq(inventoryBatches.status, "available"), sql`${inventoryBatches.expiryDate} >= ${startOfDay}`, sql`${inventoryBatches.quantityOnHand} > ${inventoryBatches.reservedQuantity}`)).orderBy(inventoryBatches.expiryDate).limit(8);
+          for (const batch of batches) result.push({ productId: product.id, batchId: batch.id, sku: product.sku, barcode: product.barcode, nameAr: product.nameAr, nameEn: product.nameEn, unitPrice: Number(product.officialPrice), batchNumber: batch.batchNumber, expiryDate: batch.expiryDate, quantityOnHand: Number(batch.quantityOnHand) - Number(batch.reservedQuantity ?? 0), unit: product.dispenseUnit ?? product.baseUnit ?? "وحدة", requiresPrescription: product.requiresPrescription === 1, scheduleClass: product.scheduleClass, storageCondition: product.storageCondition, genericName: product.genericName, strength: product.strength, dosageForm: product.dosageForm });
         }
         // MySQL drivers may return DATETIME values as strings at runtime even when the
         // Drizzle type is Date. Normalize after the fully scoped query before ordering.
         return sortAvailableStockByExpiry(result).slice(0, 100);
       }),
     holdInvoice: protectedProcedure
-      .input(z.object({ branchId: z.number().int().positive(), invoiceNumber: z.string().trim().min(3).max(80), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance"]), items: z.array(z.object({ productId: z.number().int().positive(), batchId: z.number().int().positive(), sku: z.string().min(1).max(64), barcode: z.string().max(64).nullable(), nameAr: z.string().min(1).max(220), nameEn: z.string().max(220).nullable(), unitPrice: z.number().nonnegative(), batchNumber: z.string().min(1).max(80), expiryDate: z.coerce.date(), quantityOnHand: z.number().nonnegative(), unit: z.string().min(1).max(24), quantity: z.number().positive() })).min(1) }))
+      .input(z.object({ branchId: z.number().int().positive(), invoiceNumber: z.string().trim().min(3).max(80), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance", "card", "bank_transfer", "wallet", "cod", "credit"]), items: z.array(z.object({ productId: z.number().int().positive(), batchId: z.number().int().positive(), sku: z.string().min(1).max(64), barcode: z.string().max(64).nullable(), nameAr: z.string().min(1).max(220), nameEn: z.string().max(220).nullable(), unitPrice: z.number().nonnegative(), batchNumber: z.string().min(1).max(80), expiryDate: z.coerce.date(), quantityOnHand: z.number().nonnegative(), unit: z.string().min(1).max(24), quantity: z.number().positive() })).min(1) }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
         const assignment = (await db.select().from(branchJurisdictions).where(eq(branchJurisdictions.branchId, input.branchId)).limit(1))[0];
@@ -368,7 +371,7 @@ export const erpRouter = router({
         try { return { ...preparePosSale(input), jurisdictionId: assignment.jurisdictionId }; } catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: "ERP policy validation rejected the request" }); }
       }),
     commitSale: protectedProcedure
-      .input(z.object({ branchId: z.number().int().positive(), invoiceNumber: z.string().min(3).max(80), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance"]), discountAmount: z.number().nonnegative(), patientId: z.number().int().positive().optional(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), prescriptionId: z.number().int().positive().optional(), idempotencyKey: z.string().trim().min(8).max(180).optional(), promotionCode: z.string().regex(/^[A-Z0-9_-]{3,48}$/).optional(), items: z.array(z.object({ productId: z.number().int().positive(), batchId: z.number().int().positive(), quantity: z.number().positive(), unit: z.string().min(1).max(24), unitPrice: z.number().nonnegative() })).min(1) }))
+      .input(z.object({ branchId: z.number().int().positive(), invoiceNumber: z.string().min(3).max(80), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance", "card", "bank_transfer", "wallet", "cod", "credit"]), discountAmount: z.number().nonnegative(), patientId: z.number().int().positive().optional(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), prescriptionId: z.number().int().positive().optional(), safetyOverrideReason: z.string().trim().min(5).max(1000).optional(), controlledWitnessUserId: z.number().int().positive().optional(), idempotencyKey: z.string().trim().min(8).max(180).optional(), promotionCode: z.string().regex(/^[A-Z0-9_-]{3,48}$/).optional(), items: z.array(z.object({ productId: z.number().int().positive(), batchId: z.number().int().positive(), quantity: z.number().positive(), unit: z.string().min(1).max(24), unitPrice: z.number().nonnegative() })).min(1) }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -427,6 +430,9 @@ export const erpRouter = router({
             patientId: input.patientId,
             insurance: input.payerCode ? { payerCode: input.payerCode } : undefined,
             prescriptionId: input.prescriptionId,
+            actorRole: ctx.user.role,
+            safetyOverrideReason: input.safetyOverrideReason,
+            controlledWitnessUserId: input.controlledWitnessUserId,
             promotionId: appliedPromotionId ?? undefined,
             lines: checkedItems.map((item) => ({ productId: item.productId, batchId: item.batchId, quantity: item.quantity, unit: item.unit, unitPrice: item.unitPrice })),
           });
@@ -568,7 +574,7 @@ export const erpRouter = router({
         return { intakeId: intake.id, extraction, status: "PENDING_REVIEW" as const, reviewedBy: ctx.user.id };
       }),
     confirm: pharmacistProcedure
-      .input(z.object({ intakeId: z.number().int().positive(), approved: z.boolean() }))
+      .input(z.object({ intakeId: z.number().int().positive(), approved: z.boolean(), patientId: z.number().int().positive().optional(), prescriberName: z.string().trim().min(2).max(240).optional(), prescriberReference: z.string().trim().min(2).max(160).optional(), prescriptionDate: z.coerce.date().optional(), prescriptionSerial: z.string().trim().min(2).max(160).optional() }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -584,11 +590,12 @@ export const erpRouter = router({
         if (!profile || !pack) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Approved current prescription review pack required" });
         try { assertCompliancePackUsable({ countryCode: profile.countryCode, active: profile.active === 1, legalAuthorityProfile: profile.legalAuthorityProfile, language: profile.language, defaultLocale: profile.defaultLocale, currencyCode: profile.currencyCode, timezone: profile.timezone, taxProfile: profile.taxProfile, dateFormat: profile.dateFormat, numberSystem: profile.numberSystem }, { jurisdictionId: pack.jurisdictionId, packVersion: pack.packVersion, status: pack.status, effectiveFrom: pack.effectiveFrom, reviewDueAt: pack.reviewDueAt, rules: JSON.parse(pack.rulesJson) as Record<string, boolean>, evidenceCount: evidence.length }, "prescription"); } catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Prescription compliance policy rejected the request" }); }
         const status = input.approved ? "CONFIRMED" : "REJECTED";
-        await db.update(prescriptionIntakes).set({ status }).where(and(eq(prescriptionIntakes.id, intake.id), eq(prescriptionIntakes.jurisdictionId, assignment.jurisdictionId)));
+        const hashRef = (value?: string) => value ? createHash("sha256").update(value.trim().toLowerCase()).digest("hex") : undefined;
+        await db.update(prescriptionIntakes).set({ status, patientId: input.patientId ?? intake.patientId, prescriberNameEncrypted: input.prescriberName ? encryptPatientValue(input.prescriberName) : intake.prescriberNameEncrypted, prescriberReferenceHash: hashRef(input.prescriberReference) ?? intake.prescriberReferenceHash, prescriptionDate: input.prescriptionDate ?? intake.prescriptionDate, prescriptionSerialHash: hashRef(input.prescriptionSerial) ?? intake.prescriptionSerialHash }).where(and(eq(prescriptionIntakes.id, intake.id), eq(prescriptionIntakes.jurisdictionId, assignment.jurisdictionId)));
         return { intakeId: intake.id, status, confirmedBy: ctx.user.id };
       }),
     dispense: pharmacistProcedure
-      .input(z.object({ intakeId: z.number().int().positive(), items: z.array(z.object({ productId: z.number().int().positive(), quantity: z.coerce.number().positive(), batchId: z.number().int().positive().optional(), unit: z.string().min(1).max(24).optional(), unitPrice: z.number().nonnegative().optional() })).min(1).max(100).optional(), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance"]).default("cash"), patientId: z.number().int().positive().optional(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), idempotencyKey: z.string().trim().min(8).max(180).optional() }))
+      .input(z.object({ intakeId: z.number().int().positive(), items: z.array(z.object({ productId: z.number().int().positive(), quantity: z.coerce.number().positive(), batchId: z.number().int().positive().optional(), unit: z.string().min(1).max(24).optional(), unitPrice: z.number().nonnegative().optional() })).min(1).max(100).optional(), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance", "card", "bank_transfer", "wallet", "cod", "credit"]).default("cash"), patientId: z.number().int().positive().optional(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), safetyOverrideReason: z.string().trim().min(5).max(1000).optional(), controlledWitnessUserId: z.number().int().positive().optional(), idempotencyKey: z.string().trim().min(8).max(180).optional() }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -617,8 +624,11 @@ export const erpRouter = router({
             source: "intake",
             paymentMethod: input.paymentMethod,
             idempotencyKey: input.idempotencyKey ?? `intake:${intake.id}:${input.items.map((item) => `${item.productId}x${item.quantity}`).join(",")}`,
-            patientId: input.patientId,
+            patientId: input.patientId ?? intake.patientId ?? undefined,
             insurance: input.payerCode ? { payerCode: input.payerCode } : undefined,
+            actorRole: ctx.user.role,
+            safetyOverrideReason: input.safetyOverrideReason,
+            controlledWitnessUserId: input.controlledWitnessUserId,
             intakeId: intake.id,
             lines: input.items,
           });
@@ -926,7 +936,7 @@ export const erpRouter = router({
   }),
   ePrescription: router({
     create: clinicianProcedure
-      .input(z.object({ branchId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), patientId: z.number().int().positive(), encounterId: z.number().int().positive().optional(), prescriptionCode: z.string().min(6).max(80), expiresAt: z.coerce.date().optional(), lines: z.array(z.object({ catalogItemId: z.number().int().positive().optional(), medicationText: z.string().min(2).max(240), dosage: z.string().min(1).max(160), route: z.string().max(80).optional(), frequency: z.string().min(1).max(120), duration: z.string().min(1).max(120), quantity: z.coerce.number().positive().max(100000), instructions: z.string().max(1000).optional() })).min(1).max(50) }))
+      .input(z.object({ branchId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), patientId: z.number().int().positive(), encounterId: z.number().int().positive().optional(), prescriptionCode: z.string().min(6).max(80), expiresAt: z.coerce.date().optional(), lines: z.array(z.object({ catalogItemId: z.number().int().positive().optional(), medicationText: z.string().min(2).max(240), dosage: z.string().min(1).max(160), route: z.string().max(80).optional(), frequency: z.string().min(1).max(120), duration: z.string().min(1).max(120), quantity: z.coerce.number().positive().max(100000), instructions: z.string().max(1000).optional(), daysSupply: z.number().int().positive().max(365).optional(), refillsAuthorized: z.number().int().min(0).max(24).default(0), substitutionAllowed: z.boolean().default(true) })).min(1).max(50) }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -942,11 +952,11 @@ export const erpRouter = router({
         if (existing) throw new TRPCError({ code: "CONFLICT", message: "Prescription code already exists in this organization" });
         const head = await db.insert(ePrescriptions).values({ organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, patientId: input.patientId, encounterId: input.encounterId, prescriptionCode: input.prescriptionCode, status: "PENDING_VERIFICATION", prescriberUserId: ctx.user.id, expiresAt: input.expiresAt });
         const prescriptionId = Number(head[0].insertId);
-        await db.insert(ePrescriptionLines).values(input.lines.map(line => ({ prescriptionId, catalogItemId: line.catalogItemId, medicationText: line.medicationText, dosage: line.dosage, route: line.route, frequency: line.frequency, duration: line.duration, quantity: String(line.quantity), instructionsEncrypted: line.instructions ?? null })));
+        await db.insert(ePrescriptionLines).values(input.lines.map(line => ({ prescriptionId, catalogItemId: line.catalogItemId, medicationText: line.medicationText, dosage: line.dosage, route: line.route, frequency: line.frequency, duration: line.duration, quantity: String(line.quantity), instructionsEncrypted: line.instructions ? encryptPatientValue(line.instructions) : null, daysSupply: line.daysSupply, refillsAuthorized: line.refillsAuthorized, substitutionAllowed: line.substitutionAllowed ? 1 : 0 })));
         return { prescriptionId, prescriptionCode: input.prescriptionCode, status: "PENDING_VERIFICATION" as const, lineCount: input.lines.length };
       }),
     verify: pharmacistProcedure
-      .input(z.object({ prescriptionId: z.number().int().positive() }))
+      .input(z.object({ prescriptionId: z.number().int().positive(), clinicalChecklist: z.object({ patientIdentityChecked: z.boolean(), allergyChecked: z.boolean(), interactionChecked: z.boolean(), doseChecked: z.boolean() }).optional() }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -957,6 +967,8 @@ export const erpRouter = router({
         if (ctx.user.role !== "admin" && !(await getUserOrganizationIds(db, ctx.user.id)).includes(prescription.organizationId)) throw new TRPCError({ code: "FORBIDDEN", message: "Prescription is outside the active organization scope" });
         if (prescription.status !== "PENDING_VERIFICATION") throw new TRPCError({ code: "CONFLICT", message: "Prescription is not awaiting verification" });
         if (prescription.expiresAt && prescription.expiresAt < new Date()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Prescription has expired" });
+        if (prescription.prescriberUserId === ctx.user.id && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Prescriber cannot verify their own prescription (separation of duties)" });
+        if (input.clinicalChecklist && !Object.values(input.clinicalChecklist).every(Boolean)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical verification checklist is incomplete" });
         await db.update(ePrescriptions).set({ status: "VERIFIED", verifierUserId: ctx.user.id, verifiedAt: new Date() }).where(and(eq(ePrescriptions.id, prescription.id), eq(ePrescriptions.organizationId, prescription.organizationId), eq(ePrescriptions.jurisdictionId, prescription.jurisdictionId)));
         return { prescriptionId: prescription.id, status: "VERIFIED" as const };
       }),
@@ -979,7 +991,7 @@ export const erpRouter = router({
         return result;
       }),
     dispenseLine: pharmacistProcedure
-      .input(z.object({ prescriptionId: z.number().int().positive(), lineId: z.number().int().positive(), quantity: z.coerce.number().positive(), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance"]).default("cash"), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), productId: z.number().int().positive().optional(), idempotencyKey: z.string().trim().min(8).max(180).optional() }))
+      .input(z.object({ prescriptionId: z.number().int().positive(), lineId: z.number().int().positive(), quantity: z.coerce.number().positive(), paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance", "card", "bank_transfer", "wallet", "cod", "credit"]).default("cash"), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(), productId: z.number().int().positive().optional(), safetyOverrideReason: z.string().trim().min(5).max(1000).optional(), controlledWitnessUserId: z.number().int().positive().optional(), substitution: z.object({ equivalenceVerified: z.boolean(), prescriberConsent: z.boolean(), patientConsent: z.boolean(), reason: z.string().trim().min(5).max(1000) }).optional(), idempotencyKey: z.string().trim().min(8).max(180).optional() }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -996,12 +1008,33 @@ export const erpRouter = router({
         // Resolve the stocked product: explicit override, else the product
         // linked to the line's catalog item. Without one there is nothing
         // to decrement, so dispensing fails closed instead of status-only.
-        let productId = input.productId;
-        if (!productId && line.catalogItemId) {
-          const linked = (await db.select({ id: products.id }).from(products).where(and(eq(products.catalogItemId, line.catalogItemId), eq(products.organizationId, prescription.organizationId), eq(products.jurisdictionId, prescription.jurisdictionId), eq(products.active, 1))).limit(1))[0];
-          productId = linked?.id;
+        let linkedProductId: number | undefined;
+        if (line.catalogItemId) {
+          const linked = (await db.select().from(products).where(and(eq(products.catalogItemId, line.catalogItemId), eq(products.organizationId, prescription.organizationId), eq(products.jurisdictionId, prescription.jurisdictionId), eq(products.active, 1))).limit(1))[0];
+          linkedProductId = linked?.id;
         }
+        const productId = input.productId ?? linkedProductId;
         if (!productId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Prescription line is not linked to a stocked product; link a catalog item/product before dispensing" });
+        const isSubstitution = Boolean(linkedProductId && productId !== linkedProductId);
+        if (isSubstitution) {
+          const decision = substitutionAllowed({
+            equivalenceVerified: input.substitution?.equivalenceVerified ?? false,
+            prescriberConsent: input.substitution?.prescriberConsent ?? false,
+            patientConsent: input.substitution?.patientConsent ?? false,
+            prescriptionAllowsSubstitution: line.substitutionAllowed !== 0,
+          });
+          if (!decision.allowed) throw new TRPCError({ code: "PRECONDITION_FAILED", message: decision.reason });
+          const [original, dispensed] = await Promise.all([
+            db.select().from(products).where(eq(products.id, linkedProductId!)).limit(1),
+            db.select().from(products).where(eq(products.id, productId)).limit(1),
+          ]);
+          const sameGroup = original[0]?.substitutionGroup && original[0].substitutionGroup === dispensed[0]?.substitutionGroup;
+          const sameGeneric = original[0]?.genericName && dispensed[0]?.genericName
+            && original[0].genericName.toLowerCase() === dispensed[0].genericName.toLowerCase()
+            && (original[0].strength ?? "") === (dispensed[0].strength ?? "")
+            && (original[0].dosageForm ?? "") === (dispensed[0].dosageForm ?? "");
+          if (!sameGroup && !sameGeneric) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Substitute product is not in the same substitution group / generic+strength+form" });
+        }
         try {
           const result = await executeUnifiedDispense(db, {
             organizationId: prescription.organizationId,
@@ -1014,9 +1047,29 @@ export const erpRouter = router({
             patientId: prescription.patientId,
             insurance: input.payerCode ? { payerCode: input.payerCode } : undefined,
             prescriptionId: prescription.id,
+            actorRole: ctx.user.role,
+            safetyOverrideReason: input.safetyOverrideReason,
+            controlledWitnessUserId: input.controlledWitnessUserId,
             prescriptionLine: { lineId: line.id, prescriptionId: prescription.id, quantity: input.quantity, expectedDispensedQuantity: Number(line.dispensedQuantity), totalQuantity: Number(line.quantity) },
             lines: [{ productId, quantity: input.quantity }],
           });
+          if (isSubstitution && linkedProductId) {
+            await db.insert(substitutionRecords).values({
+              organizationId: prescription.organizationId,
+              branchId: prescription.branchId,
+              patientId: prescription.patientId,
+              prescriptionId: prescription.id,
+              prescriptionLineId: line.id,
+              originalProductId: linkedProductId,
+              dispensedProductId: productId,
+              equivalenceVerified: input.substitution?.equivalenceVerified ? 1 : 0,
+              prescriberConsent: input.substitution?.prescriberConsent ? 1 : 0,
+              patientConsent: input.substitution?.patientConsent ? 1 : 0,
+              reason: input.substitution?.reason ?? "Substitution",
+              idempotencyKey: `substitution:${result.dispenseRecordId}`,
+              createdByUserId: ctx.user.id,
+            });
+          }
           const nextDispensed = result.dispensedQuantity ?? Number(line.dispensedQuantity) + input.quantity;
           return { prescriptionId: prescription.id, lineId: line.id, dispensedQuantity: nextDispensed, lineStatus: result.lineStatus ?? (nextDispensed >= Number(line.quantity) ? "DISPENSED" as const : "PARTIALLY_DISPENSED" as const), prescriptionStatus: result.prescriptionStatus ?? "PARTIALLY_DISPENSED" as const, saleId: result.saleId, claimId: result.claimId, journalEntryGroupId: result.journalEntryGroupId, dispenseRecordId: result.dispenseRecordId, totalAmount: result.totalAmount, idempotentReplay: result.idempotentReplay };
         } catch (error) {

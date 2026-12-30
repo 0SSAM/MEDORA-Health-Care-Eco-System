@@ -3,6 +3,44 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
+## Unreleased — pharmacy completeness (all pharmacy types, EG/SA/OM)
+- Pharmacy operations (migration `0070`, router `pharmacyOps`, workspace
+  "Pharmacy Operations / عمليات الصيدلية"): branch pharmacy-type profiles
+  (independent, chain, hospital inpatient/outpatient, specialty, online,
+  mail order, compounding, central fill, long-term care, distributor,
+  veterinary) with EG/SA/OM country/currency configuration; product
+  master profile (generic/strength/form/pack/unit, manufacturer,
+  registration, schedule class, storage, substitution/therapeutic group,
+  ingredient codes, ATC, min/max, preferred supplier, cost); batch
+  status/location/supplier/cost/reserved quantity; authoritative
+  `pharmacy_stock_movements` ledger (legacy warehouse `stock_movements`
+  kept and synced); blind stocktakes with variance posting; patient
+  medication profile + current medications; locally verified clinical
+  screening rules only (no invented drug knowledge); pharmacist
+  interventions; dispensing queue with final check/counselling/label;
+  refill plans/adherence; controlled register with witness and running
+  balance; recall campaigns quarantining batches and identifying
+  patients from allocations; adverse-event/near-miss reports; pharmacy
+  services incl. vaccination batch deduction; formulary; ward/unit-dose/
+  satellite/central-fill requests; inter-branch transfer execution that
+  moves stock; supplier-invoice three-way match; price history;
+  substitution consent records; DataMatrix scan persistence; reports.
+- Unified dispensing now enforces Rx/restricted evidence or pharmacist
+  override, controlled/narcotic evidence+patient+witness with no
+  override, formulary restrictions, verified-rule clinical screening,
+  and batch status/expiry/reserved guards on every path (POS/eRx/intake/
+  manual), writing movements, dispensing checks, controlled entries,
+  COGS (when cost known) and audit atomically. POS UI exposes the safety
+  gate; payment methods expanded (card/bank/wallet/COD/credit).
+- Goods receipt (procurement + purchasing) validates PO lines/scope,
+  rejects expired stock unless explicitly quarantined, and writes goods
+  receipt lines, batches, movements, controlled receipts and cost price
+  history. Supply-chain moves sync authoritative batches and respect
+  holds/reserved/expiry; expiring-soon reads dispensable batches.
+- Encrypted backup coverage 140→165 tables. External authority/payer
+  submission remains NOT_CONFIGURED everywhere; see
+  `docs/pharmacy-operations.md`.
+
 ## Unreleased — hospital operations + EG/SA/OM country packs
 - Hospital operations (migration `0068`, UI modules Emergency & Triage /
   Vitals & MAR / Facility Operations): emergency triage queue

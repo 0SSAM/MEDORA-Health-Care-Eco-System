@@ -1,6 +1,6 @@
 {
   "name": "medora-health-care-eco-system",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "MEDORA — 100% free & open-source integrated healthcare platform (CRM, ERP, HR, POS, pharmacy, insurance, medical contracts, delivery, AI). مجاني بالكامل ومفتوح المصدر منصة تطبيقات التكامل والأتمتة للعاملين بقطاع الرعاية الصحية والطب. شامل لإدارة المستشفيات والعيادات والصيدليات ونقاط البيع والتأمين والتوصيل.",
   "author": "Hossam Naeim Osman",
   "type": "module",

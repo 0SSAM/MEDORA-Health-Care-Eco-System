@@ -49,6 +49,7 @@ import {
   MessageCircle,
   PackageSearch,
   PhoneCall,
+  Pill,
   Plus,
   PlugZap,
   Receipt,
@@ -129,6 +130,11 @@ const HospitalOperationsWorkspace = lazy(() =>
 const CountryPacksWorkspace = lazy(() =>
   import("@/components/CountryPacksWorkspace").then(module => ({
     default: module.CountryPacksWorkspace,
+  }))
+);
+const PharmacyOperationsWorkspace = lazy(() =>
+  import("@/components/PharmacyOperationsWorkspace").then(module => ({
+    default: module.PharmacyOperationsWorkspace,
   }))
 );
 const EmployeeAdministrationWorkspace = lazy(() =>
@@ -679,6 +685,13 @@ const defaultModules = [
     icon: Globe2,
   },
   {
+    id: "pharmacyOps",
+    label: "عمليات الصيدلية",
+    searchText:
+      "pharmacy operations independent chain hospital specialty online mail order compounding central fill long term care distributor veterinary controlled narcotics recall refill adherence stocktake formulary ward unit dose supplier invoice substitution pharmacovigilance صيدلية مخدرات استدعاء إعادة صرف جرد دليل علاجي جرعة واحدة يقظة دوائية",
+    icon: Pill,
+  },
+  {
     id: "finance",
     label: "المالية والتقارير",
     searchText: "finance accounting reports",
@@ -834,6 +847,7 @@ const organizationModules: Record<string, string[]> = {
     "compounding",
     "facilityOps",
     "countryPacks",
+    "pharmacyOps",
     "aiInsights",
     "antiFraud",
   ],
@@ -856,6 +870,7 @@ const organizationModules: Record<string, string[]> = {
     "compounding",
     "facilityOps",
     "countryPacks",
+    "pharmacyOps",
     "aiInsights",
     "antiFraud",
   ],
@@ -871,6 +886,7 @@ const organizationModules: Record<string, string[]> = {
     "catalog",
     "facilityOps",
     "countryPacks",
+    "pharmacyOps",
     "aiInsights",
     "antiFraud",
   ],
@@ -894,6 +910,7 @@ const organizationModules: Record<string, string[]> = {
     "clinicalCare",
     "facilityOps",
     "countryPacks",
+    "pharmacyOps",
     "icd10",
   ],
   hospital: [
@@ -958,6 +975,7 @@ const defaultModuleGroups: ReadonlyArray<{
       "operations",
       "emergencyTriage",
       "clinicalCare",
+      "pharmacyOps",
       "whatsapp",
     ],
   },
@@ -1018,6 +1036,7 @@ const defaultNextStepByModule: Record<string, string> = {
   clinicalCare: "سجّل العلامات الحيوية وراجع الجرعات المجدولة والمتأخرة.",
   facilityOps: "راجع الأصول المتأخرة وانحرافات سلسلة التبريد وبلاغات الصيانة.",
   countryPacks: "اختر الدولة، أكّد الإعدادات محلياً، ثم أنشئ مسودات الفواتير دون إرسال آلي.",
+  pharmacyOps: "راجع قائمة الصرف والفحص الأخير، ثم المراقبة والاستدعاءات وإعادة الصرف المستحقة.",
 };
 
 type WorkflowAction = { label: string; description: string };
@@ -1126,6 +1145,10 @@ const defaultWorkflowActions: Record<string, WorkflowAction[]> = {
   countryPacks: [
     { label: "إعدادات الدولة والضريبة", description: "مصر/السعودية/عُمان بتأكيد محلي" },
     { label: "مسودات فواتير إلكترونية", description: "ETA/ZATCA/OTA دون إرسال آلي" },
+  ],
+  pharmacyOps: [
+    { label: "قائمة الصرف والفحص الأخير", description: "مشورة وتسليم واستلام" },
+    { label: "المراقبة والاستدعاء", description: "سجل بشاهد وحجر تشغيلات" },
   ],
   hardware: [
     { label: "اختبار الماسح", description: "تحقق من إدخال الباركود" },
@@ -1247,6 +1270,7 @@ const englishNextStepByModule: Record<string, string> = {
   clinicalCare: "Record vitals and review scheduled and overdue doses.",
   facilityOps: "Review overdue assets, cold-chain excursions and maintenance tickets.",
   countryPacks: "Pick the country, verify settings locally, then create invoice drafts with no automatic submission.",
+  pharmacyOps: "Review the dispensing queue and final checks, then controlled register, recalls and due refills.",
 };
 
 const englishWorkflowActions: Record<string, WorkflowAction[]> = {
@@ -1414,6 +1438,10 @@ const englishWorkflowActions: Record<string, WorkflowAction[]> = {
   countryPacks: [
     { label: "Country & tax settings", description: "EG/SA/OM with local verification" },
     { label: "E-invoice drafts", description: "ETA/ZATCA/OTA with no automatic submission" },
+  ],
+  pharmacyOps: [
+    { label: "Dispensing queue & final check", description: "Counselling, pickup and delivery" },
+    { label: "Controlled register & recalls", description: "Witnessed entries and batch quarantine" },
   ],
   hardware: [
     { label: "Test scanner", description: "Verify barcode input" },
@@ -1780,6 +1808,7 @@ export default function Home() {
       clinicalCare: ["admin", "manager", "pharmacist"],
       facilityOps: ["admin", "manager", "pharmacist"],
       countryPacks: ["admin", "manager", "pharmacist"],
+      pharmacyOps: ["admin", "manager", "pharmacist"],
       finance: ["admin", "manager"],
       promotions: ["admin", "manager"],
       people: ["admin", "manager"],
@@ -4099,6 +4128,11 @@ function ModulePanel({
       description: "ضرائب وهويات وتأمين ومسودات فواتير إلكترونية دون إرسال آلي.",
       items: ["عملات ومناطق زمنية", "ETA/ZATCA/OTA مسودات", "NOT_CONFIGURED"],
     },
+    pharmacyOps: {
+      title: "عمليات الصيدلية — كل الأنواع",
+      description: "صرف آمن ومراقبة واستدعاء وإعادة صرف وجرد ودليل علاجي لمصر والسعودية وعُمان دون إرسال آلي.",
+      items: ["فحص أخير ومشورة", "سجل مراقبة بشاهد", "NOT_CONFIGURED خارجياً"],
+    },
     finance: {
       title: "المالية والتقارير",
       description: "تقارير على بيانات فعلية مع حدود دفع وتسوية واضحة.",
@@ -4281,6 +4315,12 @@ function ModulePanel({
     return (
       <LazyWorkspace resetKey={workspaceResetKey}>
         <CountryPacksWorkspace organizationId={organizationId} branchId={branchId} />
+      </LazyWorkspace>
+    );
+  if (active === "pharmacyOps")
+    return (
+      <LazyWorkspace resetKey={workspaceResetKey}>
+        <PharmacyOperationsWorkspace organizationId={organizationId} branchId={branchId} />
       </LazyWorkspace>
     );
   if (active === "catalog") return <CatalogWorkspace />;

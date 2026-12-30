@@ -98,8 +98,10 @@ export const dispensingRouter = router({
         drugName: z.string().min(1).max(255),
         quantity: z.number().positive().max(9999),
         unitPriceEgp: z.number().min(0).optional(),
-        paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance"]).default("cash"),
+        paymentMethod: z.enum(["cash", "meeza", "instapay", "insurance", "card", "bank_transfer", "wallet", "cod", "credit"]).default("cash"),
         payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i).optional(),
+        safetyOverrideReason: z.string().trim().min(5).max(1000).optional(),
+        controlledWitnessUserId: z.number().int().positive().optional(),
         idempotencyKey: z.string().trim().min(8).max(180).optional(),
         notes: z.string().max(1000).optional(),
       }),
@@ -159,6 +161,9 @@ export const dispensingRouter = router({
           patientId: input.patientId,
           insurance: input.payerCode ? { payerCode: input.payerCode } : undefined,
           prescriptionId: input.prescriptionId,
+          actorRole: ctx.user.role,
+          safetyOverrideReason: input.safetyOverrideReason,
+          controlledWitnessUserId: input.controlledWitnessUserId,
           lines: [{ productId: input.productId, quantity: input.quantity, unitPrice: input.unitPriceEgp }],
         });
         return {

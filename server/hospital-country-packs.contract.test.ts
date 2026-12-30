@@ -108,9 +108,9 @@ describe("country packs EG/SA/OM contract (0069)", () => {
     expect(routerSource).not.toContain('status: "approved"');
   });
 
-  it("backup covers all thirteen new tables (140 total)", () => {
+  it("backup covers all thirteen new tables (165 total)", () => {
     const names = BACKUP_CORE_TABLES.map(spec => spec.name);
-    expect(names).toHaveLength(140);
+    expect(names).toHaveLength(165);
     for (const name of [
       "emergencyTriageCases", "clinicalVitalObservations", "medicationAdministrationRecords",
       "facilityAssets", "facilityMaintenanceTickets", "coldChainUnits",
