@@ -8,14 +8,14 @@ the code, `CHANGELOG.md`, `HANDOVER.md` and the current documents win.
 
 | Document | Covers |
 | --- | --- |
-| [`../README.md`](../README.md) | Product overview, downloads (v1.4.0), quick start |
+| [`../README.md`](../README.md) | Product overview, downloads (v1.5.0), quick start |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Release/phase history, newest first (P1, P0b, P0a, …) |
 | [`../HANDOVER.md`](../HANDOVER.md) | Current state, systems of record, open items |
 | [`architecture.md`](architecture.md) | System architecture |
 | [`deployment-render-tidb.md`](deployment-render-tidb.md) | Live deployment (Render + TiDB), migrations at boot |
 | [`roadmap-integration-audit-2026-12-27.md`](roadmap-integration-audit-2026-12-27.md) | Phased integration roadmap (P0/P1 derived from it) |
 | [`whatsapp-setup-ar.md`](whatsapp-setup-ar.md) | WhatsApp Business API setup (Arabic) |
-| [`encrypted-backup-restore-ar-en.md`](encrypted-backup-restore-ar-en.md) | Encrypted backup/restore (124 tables) |
+| [`encrypted-backup-restore-ar-en.md`](encrypted-backup-restore-ar-en.md) | Encrypted backup/restore (127 tables) |
 | [`backup-restore-runbook-ar-en.md`](backup-restore-runbook-ar-en.md) | Backup runbook |
 | [`password-recovery-email-ar-en.md`](password-recovery-email-ar-en.md) | Email password recovery (needs SMTP) |
 | [`offline-sync-design.md`](offline-sync-design.md) | Offline-first outbox/sync design |

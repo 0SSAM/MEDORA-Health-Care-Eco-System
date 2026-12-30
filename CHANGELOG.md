@@ -3,6 +3,20 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
+## 1.5.0 — 2026-12-30
+- Release 1.5.0 (Android versionCode 6 / versionName 1.5, iOS 1.5 build 6):
+  signed `MEDORA-Android-1.5.apk` (same signing key, installs over 1.4),
+  single-file `MEDORA-Windows-1.5.0-Setup.exe` (NSIS, no split parts), and
+  `MEDORA-iOS-Source-1.5.zip` (source only; iPhone installs the live PWA
+  from Safari). Only the newest binaries are kept on releases.
+- Since 1.4: unified dispensing (one transactional path for POS/eRx/intake/
+  manual), encrypted backup coverage expanded to 127 tables, compounding
+  (BOMs, preparation batches with FEFO component deduction and sterile
+  tracking), insurance members/appeals/coverage rules and claims
+  consolidation, legacy ledger → GL migration with reconciliation, patient
+  name blind-index search across the whole branch, and routing/URL sync
+  deep-links. Details in the dated entries below.
+
 ## 2026-12-30 — Compounding full, insurance CRUD/appeals/coverage, legacy ledger migration
 - Compounding: BOM creation from the UI into `erp_boms`/`erp_bom_lines`
   (draft → approved → obsolete), preparation batches (migration `0067`)

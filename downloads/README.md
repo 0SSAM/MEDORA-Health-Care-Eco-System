@@ -1,10 +1,10 @@
 # تنزيلات Medora / Medora downloads
 
 - **الموقع الحي / Live:** https://medora-health-care-eco-system.onrender.com
-- **الإصدار / Release:** [v1.4.0](https://github.com/0SSAM/MEDORA-Health-Care-Eco-System/releases/tag/v1.4.0)
-- **أندرويد / Android:** `MEDORA-Android-1.4.apk` (versionCode 5) مرفق على إصدار v1.4.0، وبيتثبت فوق النسخ الأقدم بنفس مفتاح التوقيع. SHA-256: `e1553d73a14f596ae68ca358278a64773a7eefd4741ace8c6ad1892d5af241a1`
-- **ويندوز / Windows:** ملف تثبيت واحد `MEDORA-Windows-1.4.0-Setup.exe` مرفق على إصدار v1.4.0 — شغّله واتبع خطوات التثبيت. مفيش أجزاء محتاجة تجميع. SHA-256: `87c6a16799375ae729e365006b7bf35527a3ae4275d50724221ed50b2a68f5f6`
-- **iPhone (PWA):** مفيش ملف IPA بيتثبت مباشرة من غير توقيع Apple؛ التثبيت من Safari عبر «إضافة إلى الشاشة الرئيسية» — شوف [دليل iPhone](iphone-pwa/README.md). مشروع Capacitor iOS كمصدر (`MEDORA-iOS-Source-1.4.zip`) مرفق على الإصدار وبيحتاج Mac/Xcode وتوقيع Apple أو TestFlight. SHA-256: `908f4300149f0455d92e80b9fa3c68bb048fc76fd0c0f72a033fd5bf3cf53742`
+- **الإصدار / Release:** [v1.5.0](https://github.com/0SSAM/MEDORA-Health-Care-Eco-System/releases/tag/v1.5.0)
+- **أندرويد / Android:** `MEDORA-Android-1.5.apk` (versionCode 6) مرفق على إصدار v1.5.0، وبيتثبت فوق النسخ الأقدم بنفس مفتاح التوقيع. SHA-256: `69934603e6c92c077da3edc0432680ea6580b3f19c9ef2b25babc571a4ffdc35`
+- **ويندوز / Windows:** ملف تثبيت واحد `MEDORA-Windows-1.5.0-Setup.exe` مرفق على إصدار v1.5.0 — شغّله واتبع خطوات التثبيت. مفيش أجزاء محتاجة تجميع. SHA-256: `c523aed65d09acdfd31e2f9fca0390dfc1c0c2ed4ff111f5b17e907ddb7d405e`
+- **iPhone (PWA):** مفيش ملف IPA بيتثبت مباشرة من غير توقيع Apple؛ التثبيت من Safari عبر «إضافة إلى الشاشة الرئيسية» — شوف [دليل iPhone](iphone-pwa/README.md). مشروع Capacitor iOS كمصدر (`MEDORA-iOS-Source-1.5.zip`) مرفق على الإصدار وبيحتاج Mac/Xcode وتوقيع Apple أو TestFlight. SHA-256: `80474d9f1bbf98999a2f9fc1f7d55495b103bc7d154d1371d7d07bd3692a4316`
 - **PWA:** التطبيق نفسه PWA (`client/public/manifest.webmanifest` + `client/public/sw.js`) وبيتثبت من المتصفح على Android وiPhone وسطح المكتب.
 
 كل النسخ بتتصل تلقائياً بالسيرفر المركزي. / All builds connect to the central server automatically.

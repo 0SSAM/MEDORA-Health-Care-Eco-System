@@ -23,7 +23,7 @@ Drizzle/MySQL-compatible TiDB).
   `main`; fixes land directly on `main` (no side branches, no
   force-push). Migrations run at boot (`medora_migrations` tracking,
   TiDB-safe statement splitting, triggers skipped on TiDB).
-- Release v1.4.0: Android APK, single-file Windows Setup, iOS source
+- Release v1.5.0: Android APK, single-file Windows Setup, iOS source
   (iPhone install via the live PWA). Only newest binaries are kept.
 
 ## Systems of record (consolidated in P0b/P1)
