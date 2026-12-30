@@ -6,7 +6,6 @@ on:
     paths:
       - "MEDORA-START-WINDOWS10.cmd"
       - ".github/workflows/windows-cmd-package.yml"
-      - "electron/provision-admin.cjs"
       - "scripts/**"
       - "server/**"
       - "client/**"
@@ -63,7 +62,6 @@ jobs:
           Copy-Item 'dist\*' "$stage\dist" -Recurse -Force
           Copy-Item 'drizzle\*' "$stage\drizzle" -Recurse -Force
           Copy-Item 'scripts\bootstrap-desktop.mjs' "$stage\scripts\bootstrap-desktop.mjs"
-          Copy-Item 'electron\provision-admin.cjs' "$stage\electron\provision-admin.cjs"
 
           $nodeZip = Join-Path $env:RUNNER_TEMP 'node.zip'
           Invoke-WebRequest -Uri "https://nodejs.org/dist/v${env:NODE_VERSION}/node-v${env:NODE_VERSION}-win-x64.zip" -OutFile $nodeZip
@@ -75,6 +73,9 @@ jobs:
 
           $mariaZip = Join-Path $env:RUNNER_TEMP 'mariadb.zip'
           Invoke-WebRequest -Uri "https://downloads.mariadb.org/rest-api/mariadb/${env:MARIADB_VERSION}/mariadb-${env:MARIADB_VERSION}-winx64.zip" -OutFile $mariaZip
+          $pin = (Get-Content packaging/mariadb-pin.json | ConvertFrom-Json).sha256
+          $actual = (Get-FileHash $mariaZip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $pin) { throw "MariaDB SHA-256 mismatch: $actual" }
           $mariaExtract = Join-Path $env:RUNNER_TEMP 'mariadb-extract'
           Remove-Item -Recurse -Force $mariaExtract -ErrorAction SilentlyContinue
           Expand-Archive $mariaZip $mariaExtract -Force
