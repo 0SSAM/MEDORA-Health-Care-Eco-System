@@ -12,7 +12,7 @@
 </p>
 <p align="center">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Node-blue" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-913%20passing-brightgreen" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-1038%20passing-brightgreen" />
   <img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey" />
 </p>
 
@@ -42,22 +42,15 @@ real patient data needs a paid, compliant host. الاستضافة الحالي�
 > End users/admins need **zero server knowledge** — the app opens to login
 > and connects to the central server automatically.
 
-### 🪟 Windows — `MEDORA-Windows-1.2.0.zip` (198 MB)
-- **Description:** Windows desktop package containing `win-unpacked/MEDORA.exe`
-  (Electron, new Medora logo icon). Defaults to the central server; falls back
-  to a local embedded mode if the server is unreachable.
-- **SHA-256:** `162ade883a99193a25984f5b239893bd25e0c5d6b4c1502363cb97afd4d2a7b8`
-- **Install:** unzip anywhere → run `win-unpacked\MEDORA.exe` → sign in.
-  Windows 10/11 x64. If SmartScreen warns (unsigned build), choose
-  "More info → Run anyway".
-
-### 🤖 Android — `MEDORA-Android-1.2.apk` (5.6 MB, versionCode 3 / versionName 1.2)
-- **Description:** Android app (`com.ossam.medora`, minSdk 26 / Android 8+,
-  targetSdk 37) with the new logo launcher/splash, defaulting to the central
-  server. Installs over v1.1 (same signing key) — no uninstall needed.
-- **SHA-256:** `4d38e7a73e8ce42ddc309427d2c23e369def3c41f60a5f1213d5e71f9e63892d`
-- **Install:** download → open → allow "install from this source" if asked →
-  if Play Protect warns, choose "Install anyway" → sign in.
+### 🪟 Windows / 🤖 Android / 📱 iPhone — v1.4.0
+- **Windows:** single-file `MEDORA-Windows-1.4.0-Setup.exe` on the
+  [v1.4.0 release](https://github.com/0SSAM/MEDORA-Health-Care-Eco-System/releases/tag/v1.4.0)
+  — run it and follow the installer (unsigned build: "More info → Run anyway").
+- **Android:** `MEDORA-Android-1.4.apk` (versionCode 5) on the same release;
+  installs over older versions with the same signing key.
+- **iPhone:** install the live PWA from Safari ("Add to Home Screen");
+  `MEDORA-iOS-Source-1.4.zip` is source-only (needs Mac/Xcode + Apple signing).
+- Hashes and details: [downloads/README.md](downloads/README.md).
 
 Release binaries are distributed as GitHub Release assets / direct delivery,
 never committed into git history.
@@ -90,7 +83,7 @@ the operator; passwords are never committed to this repository.
 
 React 19 + Vite + Tailwind · Node/Express + tRPC + Zod ·
 Drizzle ORM on MySQL/MariaDB/TiDB · Capacitor (Android) · Electron (Windows) ·
-Vitest + Playwright (911 tests passing) · Node ≥ 22 · pnpm 10.34.5
+Vitest + Playwright (1038 tests passing, 8 skipped) · Node ≥ 22 · pnpm 10.34.5
 
 ## Run / build
 
