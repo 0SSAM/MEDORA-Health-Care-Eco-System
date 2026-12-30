@@ -4,6 +4,9 @@ All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepac
 Single-branch workflow: all work lands on `main` (no side branches).
 
 ## 1.7.0 — pharmacy completeness (all pharmacy types, EG/SA/OM) + hospital operations + country packs
+- Windows standalone first-boot fix: Electron imports the bundled server
+  via a file URL (Windows paths are invalid ESM specifiers) and waits up
+  to 8 minutes for /api/health while fresh-install migrations/seeding run.
 - Pharmacy operations (migration `0070`, router `pharmacyOps`, workspace
   "Pharmacy Operations / عمليات الصيدلية"): branch pharmacy-type profiles
   (independent, chain, hospital inpatient/outpatient, specialty, online,

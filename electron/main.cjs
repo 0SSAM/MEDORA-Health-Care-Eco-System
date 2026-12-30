@@ -30,6 +30,7 @@ const net = require("node:net");
 const http = require("node:http");
 const https = require("node:https");
 const { spawn } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const DB_NAME = "medora_local";
 const DB_USER = "medora_local";
@@ -364,10 +365,20 @@ async function startLocalServer() {
   process.env.PORT = String(appPort);
   process.env.HOST = "127.0.0.1"; // loopback only; never LAN-exposed by default
   // The server bootstrap owns migrations/seeding/RBAC/accounts from here.
-  await import(path.join(app.getAppPath(), "dist", "index.js"));
-  const healthy = await healthCheck(`http://127.0.0.1:${appPort}`, 5000)
-    .catch(() => false);
-  if (!healthy) await waitForPort(appPort, 30000);
+  // Windows absolute paths are not valid ESM specifiers: use a file URL.
+  await import(pathToFileURL(path.join(app.getAppPath(), "dist", "index.js")).href);
+  // First boot runs all migrations + seeding + drug catalog import before
+  // listening, which takes minutes on a fresh install. Poll /api/health
+  // patiently instead of giving up after a few seconds.
+  const deadline = Date.now() + 8 * 60 * 1000;
+  for (;;) {
+    if (await healthCheck(`http://127.0.0.1:${appPort}`, 3000).catch(() => false)) break;
+    if (Date.now() > deadline) {
+      throw new Error("Local MEDORA server did not become healthy within 8 minutes");
+    }
+    showSplash("Starting MEDORA (first run prepares the database)… / جارٍ تشغيل ميدورا (أول تشغيل يجهّز قاعدة البيانات)…");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
   return { url: `http://127.0.0.1:${appPort}/`, initialAdminPassword };
 }
 
@@ -422,7 +433,7 @@ async function boot() {
         JSON.stringify({ ok: true, mode: "local", url: local.url }), "utf8");
       setTimeout(() => app.quit(), 20000);
     }
-    if (local.initialAdminPassword) {
+    if (local.initialAdminPassword && !process.env.MEDORA_SMOKE_FILE) {
       await dialog.showMessageBox({
         type: "info",
         title: "MEDORA — first run / التشغيل الأول",
@@ -436,6 +447,7 @@ async function boot() {
   } catch (error) {
     console.error(error);
     closeSplash();
+    if (process.env.MEDORA_SMOKE_FILE) { app.exit(1); return; }
     await dialog.showMessageBox({
       type: "error",
       title: "MEDORA",

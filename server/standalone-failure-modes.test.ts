@@ -47,6 +47,16 @@ describe("standalone failure modes (fail closed, never silent)", () => {
     expect(main).toContain("MEDORA_SMOKE_FILE");
   });
 
+  it("Electron local boot: file-URL server import + patient first-boot health wait", () => {
+    const electron = readFileSync(join(root, "electron/main.cjs"), "utf8");
+    // Windows absolute paths are invalid ESM specifiers.
+    expect(electron).toContain("pathToFileURL(path.join(app.getAppPath()");
+    expect(electron).not.toContain('await import(path.join(app.getAppPath()');
+    // Fresh-install migrations/seeding take minutes before /api/health.
+    expect(electron).toContain("8 * 60 * 1000");
+    expect(electron).toContain("did not become healthy within 8 minutes");
+  });
+
   it("desktop backup defaults: local dir + generated key, hosted untouched", () => {
     const dir = mkdtempSync(join(tmpdir(), "medora-desktop-"));
     try {
