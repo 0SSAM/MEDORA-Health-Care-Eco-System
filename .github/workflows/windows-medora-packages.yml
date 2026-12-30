@@ -57,6 +57,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path packaging/mariadb | Out-Null
           $zip = Join-Path $env:RUNNER_TEMP 'mariadb.zip'
           Invoke-WebRequest -Uri "https://downloads.mariadb.org/rest-api/mariadb/${env:MARIADB_VERSION}/mariadb-${env:MARIADB_VERSION}-winx64.zip" -OutFile $zip
+          $pin = (Get-Content packaging/mariadb-pin.json | ConvertFrom-Json).sha256
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $pin) { throw "MariaDB SHA-256 mismatch: $actual" }
           $extract = Join-Path $env:RUNNER_TEMP 'mariadb-extract'
           Remove-Item -Recurse -Force $extract -ErrorAction SilentlyContinue
           Expand-Archive $zip $extract -Force
@@ -78,6 +81,30 @@ jobs:
           if ($portable.Length -lt 1MB) { throw 'Portable EXE unexpectedly small' }
           Write-Host "Installer: $($installer.Name) - $([math]::Round($installer.Length / 1MB, 2)) MB"
           Write-Host "Portable: $($portable.Name) - $([math]::Round($portable.Length / 1MB, 2)) MB"
+      - name: Smoke test standalone local boot (bundled MariaDB, health, shutdown)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unpacked = Get-ChildItem release -Directory -Filter 'win-unpacked' | Select-Object -First 1
+          if (-not $unpacked) { throw 'win-unpacked missing' }
+          foreach ($exe in 'mariadbd.exe','mariadb-install-db.exe','mariadb.exe') {
+            if (-not (Test-Path (Join-Path $unpacked.FullName "resources\mariadb\bin\$exe"))) { throw "Bundled $exe missing from package" }
+          }
+          $env:MEDORA_MODE = 'local'
+          $env:MEDORA_SMOKE_FILE = Join-Path $env:RUNNER_TEMP 'medora-smoke.json'
+          $proc = Start-Process (Join-Path $unpacked.FullName 'MEDORA.exe') -PassThru
+          $deadline = (Get-Date).AddMinutes(4)
+          while (-not (Test-Path $env:MEDORA_SMOKE_FILE)) {
+            if ((Get-Date) -gt $deadline) { throw 'MEDORA local boot smoke timed out' }
+            if ($proc.HasExited) { throw "MEDORA exited early: $($proc.ExitCode)" }
+            Start-Sleep -Seconds 2
+          }
+          $smoke = Get-Content $env:MEDORA_SMOKE_FILE | ConvertFrom-Json
+          $health = Invoke-RestMethod "$($smoke.url)api/health" -TimeoutSec 10
+          if ($health.status -ne 'ok') { throw 'Local /api/health not ok' }
+          Write-Host "Smoke OK: mode=$($smoke.mode) version=$($health.version)"
+          $proc.WaitForExit(60000) | Out-Null
+
       - name: Upload EXEs
         uses: actions/upload-artifact@v4
         with:
@@ -126,7 +153,6 @@ jobs:
           Copy-Item 'dist\*' "$stage\dist" -Recurse -Force
           Copy-Item 'drizzle\*' "$stage\drizzle" -Recurse -Force
           Copy-Item 'scripts\bootstrap-desktop.mjs' "$stage\scripts\bootstrap-desktop.mjs"
-          Copy-Item 'electron\provision-admin.cjs' "$stage\electron\provision-admin.cjs"
           $nodeZip = Join-Path $env:RUNNER_TEMP 'node.zip'
           Invoke-WebRequest -Uri "https://nodejs.org/dist/v${env:NODE_VERSION}/node-v${env:NODE_VERSION}-win-x64.zip" -OutFile $nodeZip
           $nodeExtract = Join-Path $env:RUNNER_TEMP 'node-extract'
@@ -136,6 +162,9 @@ jobs:
           Copy-Item "$($nodeRoot.FullName)\*" "$stage\runtime\node" -Recurse -Force
           $mariaZip = Join-Path $env:RUNNER_TEMP 'mariadb.zip'
           Invoke-WebRequest -Uri "https://downloads.mariadb.org/rest-api/mariadb/${env:MARIADB_VERSION}/mariadb-${env:MARIADB_VERSION}-winx64.zip" -OutFile $mariaZip
+          $pin = (Get-Content packaging/mariadb-pin.json | ConvertFrom-Json).sha256
+          $actual = (Get-FileHash $mariaZip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $pin) { throw "MariaDB SHA-256 mismatch: $actual" }
           $mariaExtract = Join-Path $env:RUNNER_TEMP 'mariadb-extract'
           Remove-Item -Recurse -Force $mariaExtract -ErrorAction SilentlyContinue
           Expand-Archive $mariaZip $mariaExtract -Force
