@@ -18,7 +18,7 @@ const db = await mysql.createConnection(
   process.env.DATABASE_URL || "mysql://medora:medora@127.0.0.1:3306/medora"
 );
 
-const MODULES = ["crm", "erp", "hr", "pos", "inventory", "pharmacy", "procurement", "insurance", "reports", "ai", "admin", "settings", "healthcare", "customer"];
+const MODULES = ["crm", "erp", "hr", "pos", "inventory", "pharmacy", "procurement", "insurance", "reports", "ai", "admin", "settings", "healthcare", "customer", "emergency", "clinical", "facility", "country"];
 const ACTIONS = ["view", "create", "update", "delete", "approve", "export"];
 
 const PERMS = [];
@@ -42,7 +42,7 @@ const ROLES = [
   },
   {
     code: "pharmacist", nameAr: "صيدلي", nameEn: "Pharmacist",
-    perms: ["pharmacy.view", "pharmacy.create", "pharmacy.update", "inventory.view", "inventory.update", "pos.view", "pos.create"],
+    perms: ["pharmacy.view", "pharmacy.create", "pharmacy.update", "inventory.view", "inventory.update", "pos.view", "pos.create", "facility.view", "facility.create", "facility.update", "country.view", "country.create"],
   },
   {
     code: "cashier", nameAr: "كاشير", nameEn: "Cashier",
@@ -54,11 +54,11 @@ const ROLES = [
   },
   {
     code: "doctor", nameAr: "طبيب", nameEn: "Doctor",
-    perms: ["healthcare.view", "healthcare.create", "pharmacy.view", "pos.view"],
+    perms: ["healthcare.view", "healthcare.create", "pharmacy.view", "pos.view", "emergency.view", "emergency.create", "emergency.update", "clinical.view", "clinical.create", "clinical.update", "facility.view", "country.view"],
   },
   {
     code: "nurse", nameAr: "تمريض", nameEn: "Nurse",
-    perms: ["healthcare.view", "healthcare.create"],
+    perms: ["healthcare.view", "healthcare.create", "emergency.view", "emergency.create", "emergency.update", "clinical.view", "clinical.create", "clinical.update"],
   },
   {
     code: "compliance_officer", nameAr: "مسؤول امتثال", nameEn: "Compliance Officer",

@@ -15,7 +15,7 @@ the code, `CHANGELOG.md`, `HANDOVER.md` and the current documents win.
 | [`deployment-render-tidb.md`](deployment-render-tidb.md) | Live deployment (Render + TiDB), migrations at boot |
 | [`roadmap-integration-audit-2026-12-27.md`](roadmap-integration-audit-2026-12-27.md) | Phased integration roadmap (P0/P1 derived from it) |
 | [`whatsapp-setup-ar.md`](whatsapp-setup-ar.md) | WhatsApp Business API setup (Arabic) |
-| [`encrypted-backup-restore-ar-en.md`](encrypted-backup-restore-ar-en.md) | Encrypted backup/restore (127 tables) |
+| [`encrypted-backup-restore-ar-en.md`](encrypted-backup-restore-ar-en.md) | Encrypted backup/restore (140 tables) |
 | [`backup-restore-runbook-ar-en.md`](backup-restore-runbook-ar-en.md) | Backup runbook |
 | [`password-recovery-email-ar-en.md`](password-recovery-email-ar-en.md) | Email password recovery (needs SMTP) |
 | [`offline-sync-design.md`](offline-sync-design.md) | Offline-first outbox/sync design |
@@ -23,6 +23,8 @@ the code, `CHANGELOG.md`, `HANDOVER.md` and the current documents win.
 | [`MEDORA-user-manuals-ar-en.md`](MEDORA-user-manuals-ar-en.md) | User manuals (Arabic/English) |
 | [`MEDORA-it-admin-owner-guide-ar-en.md`](MEDORA-it-admin-owner-guide-ar-en.md) | IT/admin owner guide |
 | [`regulatory-boundaries.md`](regulatory-boundaries.md) | Regulatory boundaries / fail-closed gates |
+| [`hospital-operations.md`](hospital-operations.md) | Emergency triage, vitals/MAR, facility ops (0068) |
+| [`regional-eg-sa-om.md`](regional-eg-sa-om.md) | EG/SA/OM country packs: tax, identity, e-invoice drafts (0069) |
 
 ## Historical (dated snapshots — do not treat as current state)
 

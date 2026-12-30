@@ -477,6 +477,20 @@
       "when": 1798405844595,
       "tag": "0067_compounding_and_ledger_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "5",
+      "when": 1798405845595,
+      "tag": "0068_hospital_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "5",
+      "when": 1798405846595,
+      "tag": "0069_country_packs_eg_sa_om",
+      "breakpoints": true
     }
   ]
 }

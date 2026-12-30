@@ -37,6 +37,7 @@ import {
   Database,
   FileText,
   FlaskConical,
+  Globe2,
   HeartPulse,
   HeartHandshake,
   Keyboard,
@@ -54,6 +55,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Siren,
   ShoppingCart,
   Sparkles,
   Stethoscope,
@@ -117,6 +119,16 @@ const WhatsAppCenterPage = lazy(() => import("./WhatsAppCenter"));
 const CompoundingWorkspace = lazy(() =>
   import("@/components/CompoundingWorkspace").then(module => ({
     default: module.CompoundingWorkspace,
+  }))
+);
+const HospitalOperationsWorkspace = lazy(() =>
+  import("@/components/HospitalOperationsWorkspace").then(module => ({
+    default: module.HospitalOperationsWorkspace,
+  }))
+);
+const CountryPacksWorkspace = lazy(() =>
+  import("@/components/CountryPacksWorkspace").then(module => ({
+    default: module.CountryPacksWorkspace,
   }))
 );
 const EmployeeAdministrationWorkspace = lazy(() =>
@@ -639,6 +651,34 @@ const defaultModules = [
     icon: FlaskConical,
   },
   {
+    id: "emergencyTriage",
+    label: "الطوارئ والفرز",
+    searchText:
+      "emergency triage esi queue ambulance طوارئ فرز استقبال أولوية إسعاف",
+    icon: Siren,
+  },
+  {
+    id: "clinicalCare",
+    label: "العلامات الحيوية وMAR",
+    searchText:
+      "vitals observations mar medication administration nursing علامات حيوية تمريض إعطاء أدوية جرعات",
+    icon: Activity,
+  },
+  {
+    id: "facilityOps",
+    label: "تشغيل المنشأة والأصول",
+    searchText:
+      "facility biomedical assets maintenance cold chain waste credentials أصول صيانة سلسلة تبريد نفايات طبية معايرة اعتمادات",
+    icon: Building2,
+  },
+  {
+    id: "countryPacks",
+    label: "مصر والسعودية وعُمان",
+    searchText:
+      "egypt saudi oman vat tax e-invoice eta zatca ota insurance identity مصر السعودية عمان ضريبة فاتورة إلكترونية تأمين هوية",
+    icon: Globe2,
+  },
+  {
     id: "finance",
     label: "المالية والتقارير",
     searchText: "finance accounting reports",
@@ -773,6 +813,8 @@ const organizationModules: Record<string, string[]> = {
     "people",
     "insurance",
     "egyptHealthcare",
+    "facilityOps",
+    "countryPacks",
     "icd10",
   ],
   pharmacy: [
@@ -790,6 +832,8 @@ const organizationModules: Record<string, string[]> = {
     "catalog",
     "icd10",
     "compounding",
+    "facilityOps",
+    "countryPacks",
     "aiInsights",
     "antiFraud",
   ],
@@ -810,6 +854,8 @@ const organizationModules: Record<string, string[]> = {
     "catalog",
     "icd10",
     "compounding",
+    "facilityOps",
+    "countryPacks",
     "aiInsights",
     "antiFraud",
   ],
@@ -823,6 +869,8 @@ const organizationModules: Record<string, string[]> = {
     "people",
     "operations",
     "catalog",
+    "facilityOps",
+    "countryPacks",
     "aiInsights",
     "antiFraud",
   ],
@@ -833,6 +881,7 @@ const organizationModules: Record<string, string[]> = {
     "finance",
     "people",
     "customerCare",
+    "countryPacks",
     "icd10",
   ],
   rehabilitation: [
@@ -842,6 +891,9 @@ const organizationModules: Record<string, string[]> = {
     "finance",
     "compliance",
     "people",
+    "clinicalCare",
+    "facilityOps",
+    "countryPacks",
     "icd10",
   ],
   hospital: [
@@ -857,6 +909,10 @@ const organizationModules: Record<string, string[]> = {
     "customerCare",
     "icd10",
     "compounding",
+    "emergencyTriage",
+    "clinicalCare",
+    "facilityOps",
+    "countryPacks",
     "aiInsights",
     "antiFraud",
   ],
@@ -867,6 +923,8 @@ const organizationModules: Record<string, string[]> = {
     "finance",
     "people",
     "customerCare",
+    "facilityOps",
+    "countryPacks",
     "icd10",
   ],
   radiology: [
@@ -876,6 +934,8 @@ const organizationModules: Record<string, string[]> = {
     "finance",
     "people",
     "customerCare",
+    "facilityOps",
+    "countryPacks",
     "icd10",
   ],
 };
@@ -896,6 +956,8 @@ const defaultModuleGroups: ReadonlyArray<{
       "prescriptions",
       "secondaryModules",
       "operations",
+      "emergencyTriage",
+      "clinicalCare",
       "whatsapp",
     ],
   },
@@ -918,6 +980,8 @@ const defaultModuleGroups: ReadonlyArray<{
       "compliance",
       "egyptHealthcare",
       "compounding",
+      "facilityOps",
+      "countryPacks",
       "aiInsights",
       "antiFraud",
       "aiGovernance",
@@ -950,6 +1014,10 @@ const defaultNextStepByModule: Record<string, string> = {
   backup:
     "أنشئ سياسة Online يومية وسياسة Offline أسبوعية ثم راقب البصمة وسجل التشغيل.",
   policyKnowledge: "راجع السياسة أو أنشئ مسودة ثم أرسلها للمراجعة البشرية.",
+  emergencyTriage: "سجّل الوصول والأولوية ثم تابع قائمة الانتظار وتجاوزات الوقت.",
+  clinicalCare: "سجّل العلامات الحيوية وراجع الجرعات المجدولة والمتأخرة.",
+  facilityOps: "راجع الأصول المتأخرة وانحرافات سلسلة التبريد وبلاغات الصيانة.",
+  countryPacks: "اختر الدولة، أكّد الإعدادات محلياً، ثم أنشئ مسودات الفواتير دون إرسال آلي.",
 };
 
 type WorkflowAction = { label: string; description: string };
@@ -1042,6 +1110,22 @@ const defaultWorkflowActions: Record<string, WorkflowAction[]> = {
   compounding: [
     { label: "تركيبة جديدة", description: "أدخل المكونات للمراجعة الصيدلية" },
     { label: "مراجعة BOM", description: "تحقق من التكلفة والمسؤولية" },
+  ],
+  emergencyTriage: [
+    { label: "تسجيل وصول وفرز", description: "أولوية ١–٥ يدخلها طبيب الفرز" },
+    { label: "قائمة الانتظار", description: "مرتبة بالأولوية ثم أطول انتظار" },
+  ],
+  clinicalCare: [
+    { label: "تسجيل علامات حيوية", description: "تنبيهات حدود للمراجعة السريرية" },
+    { label: "جرعات MAR", description: "الحقوق الخمسة قبل تسجيل الإعطاء" },
+  ],
+  facilityOps: [
+    { label: "الأصول والمعايرة", description: "استحقاقات المعايرة والصيانة" },
+    { label: "سلسلة التبريد", description: "قراءات وانحرافات وإجراءات تصحيحية" },
+  ],
+  countryPacks: [
+    { label: "إعدادات الدولة والضريبة", description: "مصر/السعودية/عُمان بتأكيد محلي" },
+    { label: "مسودات فواتير إلكترونية", description: "ETA/ZATCA/OTA دون إرسال آلي" },
   ],
   hardware: [
     { label: "اختبار الماسح", description: "تحقق من إدخال الباركود" },
@@ -1159,6 +1243,10 @@ const englishNextStepByModule: Record<string, string> = {
   assistant: "Ask the assistant or open a support ticket when needed.",
   policyKnowledge:
     "Review a policy or create a draft, then submit it for human review.",
+  emergencyTriage: "Register arrival and priority, then watch the queue and wait breaches.",
+  clinicalCare: "Record vitals and review scheduled and overdue doses.",
+  facilityOps: "Review overdue assets, cold-chain excursions and maintenance tickets.",
+  countryPacks: "Pick the country, verify settings locally, then create invoice drafts with no automatic submission.",
 };
 
 const englishWorkflowActions: Record<string, WorkflowAction[]> = {
@@ -1310,6 +1398,22 @@ const englishWorkflowActions: Record<string, WorkflowAction[]> = {
       description: "Enter components for pharmacist review",
     },
     { label: "Review BOM", description: "Verify cost and accountability" },
+  ],
+  emergencyTriage: [
+    { label: "Register arrival & triage", description: "Clinician-entered priority 1-5" },
+    { label: "Waiting queue", description: "Ordered by priority, then longest wait" },
+  ],
+  clinicalCare: [
+    { label: "Record vitals", description: "Threshold flags for clinician review" },
+    { label: "MAR doses", description: "Five rights before recording given" },
+  ],
+  facilityOps: [
+    { label: "Assets & calibration", description: "Calibration and maintenance due dates" },
+    { label: "Cold chain", description: "Readings, excursions, corrective actions" },
+  ],
+  countryPacks: [
+    { label: "Country & tax settings", description: "EG/SA/OM with local verification" },
+    { label: "E-invoice drafts", description: "ETA/ZATCA/OTA with no automatic submission" },
   ],
   hardware: [
     { label: "Test scanner", description: "Verify barcode input" },
@@ -1672,6 +1776,10 @@ export default function Home() {
       insurance: ["admin", "manager", "pharmacist"],
       compliance: ["admin", "manager", "pharmacist"],
       compounding: ["admin", "manager", "pharmacist"],
+      emergencyTriage: ["admin", "manager", "pharmacist"],
+      clinicalCare: ["admin", "manager", "pharmacist"],
+      facilityOps: ["admin", "manager", "pharmacist"],
+      countryPacks: ["admin", "manager", "pharmacist"],
       finance: ["admin", "manager"],
       promotions: ["admin", "manager"],
       people: ["admin", "manager"],
@@ -3971,6 +4079,26 @@ function ModulePanel({
       description: "تركيبات وBOM وتكلفة مع سجل مسؤولية.",
       items: ["تركيبة ومكونات", "خصم BOM", "تتبع التحضير المعقم"],
     },
+    emergencyTriage: {
+      title: "الطوارئ والفرز",
+      description: "قائمة فرز بأولوية سريرية وتجاوزات وقت انتظار.",
+      items: ["تسجيل وصول", "أولوية ١–٥", "حالات الانتظار والعلاج"],
+    },
+    clinicalCare: {
+      title: "العلامات الحيوية وMAR",
+      description: "Flowsheet علامات حيوية وسجل إعطاء أدوية بالحقوق الخمسة.",
+      items: ["علامات حيوية", "تنبيهات مراجعة", "جرعات مجدولة ومتأخرة"],
+    },
+    facilityOps: {
+      title: "تشغيل المنشأة والأصول",
+      description: "أصول ومعايرة وصيانة وسلسلة تبريد ونفايات واعتمادات.",
+      items: ["سجل أصول", "انحرافات تبريد", "اعتمادات تنتهي"],
+    },
+    countryPacks: {
+      title: "مصر والسعودية وعُمان",
+      description: "ضرائب وهويات وتأمين ومسودات فواتير إلكترونية دون إرسال آلي.",
+      items: ["عملات ومناطق زمنية", "ETA/ZATCA/OTA مسودات", "NOT_CONFIGURED"],
+    },
     finance: {
       title: "المالية والتقارير",
       description: "تقارير على بيانات فعلية مع حدود دفع وتسوية واضحة.",
@@ -4137,6 +4265,22 @@ function ModulePanel({
     return (
       <LazyWorkspace resetKey={workspaceResetKey}>
         <CompoundingWorkspace organizationId={organizationId} branchId={branchId} />
+      </LazyWorkspace>
+    );
+  if (active === "emergencyTriage" || active === "clinicalCare" || active === "facilityOps")
+    return (
+      <LazyWorkspace resetKey={workspaceResetKey}>
+        <HospitalOperationsWorkspace
+          organizationId={organizationId}
+          branchId={branchId}
+          initialTab={active === "emergencyTriage" ? "triage" : active === "clinicalCare" ? "clinical" : "facility"}
+        />
+      </LazyWorkspace>
+    );
+  if (active === "countryPacks")
+    return (
+      <LazyWorkspace resetKey={workspaceResetKey}>
+        <CountryPacksWorkspace organizationId={organizationId} branchId={branchId} />
       </LazyWorkspace>
     );
   if (active === "catalog") return <CatalogWorkspace />;

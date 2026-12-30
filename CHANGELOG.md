@@ -3,6 +3,52 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
+## Unreleased — hospital operations + EG/SA/OM country packs
+- Hospital operations (migration `0068`, UI modules Emergency & Triage /
+  Vitals & MAR / Facility Operations): emergency triage queue
+  (clinician-entered priority 1-5, encrypted chief complaint, wait-target
+  breach flags, waiting→in_treatment→admitted/discharged/transferred/
+  left-without-being-seen), vital-sign flowsheet (entry guards, documented
+  adult review-threshold flags, patient trend), medication administration
+  record (scheduled doses, five-rights confirmation before "given",
+  held/refused/missed with encrypted outcome note, overdue list),
+  biomedical/fixed asset registry with calibration/maintenance due
+  states, maintenance ticket workflow, cold-chain units + temperature
+  logs with auto excursion flag and corrective-action acknowledgement,
+  medical-waste log (category/weight/contractor/manifest lifecycle), and
+  staff credential/training expiry register (masked numbers only).
+  Role + organization-role + branch scope, hash-chained audit without
+  PHI, idempotency keys and conditional-update concurrency guards.
+  The system records and flags for clinician review; it never diagnoses,
+  prescribes, or reorders care.
+- Country packs for Egypt / Saudi Arabia / Oman (migration `0069`, UI
+  module "Egypt, Saudi & Oman"): per-country defaults (EGP/SAR 2dp,
+  OMR 3dp baisa; Africa/Cairo, Asia/Riyadh, Asia/Muscat; +20/+966/+968;
+  ar-EG/ar-SA/ar-OM; Fri-Sat weekend), identity validators (EG 14-digit
+  national ID with birthdate/governorate sanity, SA national ID/Iqama
+  10-digit 1/2, OM civil number conservative 8-9 digits with stated
+  uncertainty; masked/hashed storage only), mobile normalization,
+  per-branch configurable VAT (defaults EG 14% / SA 15% / OM 5%, clearly
+  requiring local verification; `verifiedLocally` is a human assertion,
+  never automatic), product tax treatments (standard/exempt/zero-rated/
+  out-of-scope), minor-unit-exact tax calculator incl. OMR 3dp and
+  inclusive/exclusive pricing (standalone — POS totals unchanged),
+  e-invoice DRAFTS only (ETA-shaped JSON, ZATCA JSON + UBL XML + Saudi
+  QR TLV base64, OTA JSON; from manual lines, a tax invoice, or a sale;
+  draft→ready→submitted_externally→accepted/rejected are manual records
+  with a required external reference), configurable insurance payer
+  records (EG UHIA/private/TPA, SA CHI/NPHIES/private, OM gov/private)
+  with per-country member-ID format validation, tax summary by period
+  from local drafts, and draft regulations checklists (licensing,
+  EG PDPL 151/2020 / SA PDPL / OM PDPL, e-invoicing, insurance,
+  controlled substances) seeded into the existing compliance-pack
+  evidence + human-approval lifecycle, never auto-verified/approved.
+  No external integration exists: credentialGate/externalSubmission stay
+  NOT_CONFIGURED and nothing is sent to ETA/ZATCA/OTA/UHIA/CHI/NPHIES.
+- Encrypted backup coverage 127→140 tables (9 hospital + 4 country-pack
+  tables). RBAC seed gains emergency/clinical/facility/country modules.
+  No version bump (1.6.0 release publish in progress).
+
 ## 1.6.0 — 2026-12-30
 - Standalone completion: Electron local-first (single-instance, splash,
   Local/Remote picker, dynamic loopback ports, remote health-check fallback,

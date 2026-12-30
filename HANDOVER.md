@@ -1,6 +1,6 @@
 # MEDORA handover — تسليم المشروع
 
-Last refreshed: 2026-12-30 (compounding/insurance/ledger-migration phase). This file describes the current
+Last refreshed: 2026-12-31 (hospital operations + EG/SA/OM country packs, unreleased after 1.6.0). This file describes the current
 state; dated audit/report files under `docs/` are historical snapshots
 (see `docs/README.md`).
 
@@ -58,7 +58,7 @@ Drizzle/MySQL-compatible TiDB).
 - Patient names: AES-256-GCM encrypted; name search uses an HMAC
   n-gram blind index (`healthcare_patient_name_tokens`, migration
   0066, lazy backfill). National ID / mobile use keyed HMAC lookup.
-- Backup: scheduled AES-256-GCM encrypted backup, 127 tables
+- Backup: scheduled AES-256-GCM encrypted backup, 140 tables
   (no credentials/sessions/password hashes), restore dry-run verified.
   The encryption key exists only in Render — copy it to a password
   manager (open item).
@@ -107,3 +107,18 @@ curl https://medora-health-care-eco-system.onrender.com/healthz
 - No usable payment card: hosting/services must have no-card options.
 - Never commit secrets; role-account passwords live only in the
   private accounts file, never in GitHub.
+
+## Hospital operations + country packs (unreleased, migrations 0068/0069)
+
+- Emergency triage, vitals flowsheet + MAR, facility assets/maintenance,
+  cold chain, medical waste and staff credential expiry: see
+  `docs/hospital-operations.md`. Records/flags only — no diagnosis,
+  prescribing, or automatic care reordering. Remaining gaps: blood bank,
+  telemedicine beyond telehealth booking, ambulance fleet, dietary/
+  housekeeping, infection-control/CSSد sterilization registers, dedicated
+  ICU module, surgical waitlists.
+- Egypt/Saudi/Oman country packs: see `docs/regional-eg-sa-om.md`.
+  Defaults require local verification; e-invoice drafts and payer records
+  are local/manual only with NOT_CONFIGURED gates — no ETA/ZATCA/OTA/
+  UHIA/CHI/NPHIES submission exists. Tax calculator is standalone; POS
+  totals are unchanged pending a locally-verified decision.

@@ -1897,3 +1897,307 @@ export const legacyLedgerMigrations = mysqlTable("legacy_ledger_migrations", {
   sourceIdx: uniqueIndex("legacy_ledger_migrations_source_idx").on(table.organizationId, table.sourceType, table.sourceId),
   scopeIdx: index("legacy_ledger_migrations_scope_idx").on(table.organizationId, table.branchId, table.sourceType),
 }));
+
+/** Hospital operations (0068): emergency triage, vital-sign observations,
+ * medication administration records, facility assets/maintenance,
+ * cold-chain units/logs, medical waste and staff credentials.
+ * Clinical free text (chief complaint, MAR notes) is AES-256-GCM
+ * encrypted like healthcare_encounters; audit rows never carry PHI. */
+export const emergencyTriageCases = mysqlTable("emergency_triage_cases", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  patientId: int("patientId"),
+  encounterId: int("encounterId"),
+  priority: int("priority").notNull(),
+  chiefComplaintEncrypted: text("chiefComplaintEncrypted"),
+  arrivalMode: mysqlEnum("arrivalMode", ["walk_in", "ambulance", "referral", "transfer", "other"]).default("walk_in").notNull(),
+  status: mysqlEnum("status", ["waiting", "in_treatment", "admitted", "discharged", "transferred", "left_without_being_seen"]).default("waiting").notNull(),
+  arrivedAt: timestamp("arrivedAt").defaultNow().notNull(),
+  treatmentStartedAt: timestamp("treatmentStartedAt"),
+  closedAt: timestamp("closedAt"),
+  dispositionNoteEncrypted: text("dispositionNoteEncrypted"),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("emergency_triage_idempotency_idx").on(table.idempotencyKey),
+  queueIdx: index("emergency_triage_queue_idx").on(table.organizationId, table.branchId, table.status, table.priority, table.arrivedAt),
+  patientIdx: index("emergency_triage_patient_idx").on(table.organizationId, table.patientId),
+}));
+
+export const clinicalVitalObservations = mysqlTable("clinical_vital_observations", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  patientId: int("patientId").notNull(),
+  encounterId: int("encounterId"),
+  triageCaseId: int("triageCaseId"),
+  systolicBp: int("systolicBp"),
+  diastolicBp: int("diastolicBp"),
+  heartRate: int("heartRate"),
+  respiratoryRate: int("respiratoryRate"),
+  spo2Percent: decimal("spo2Percent", { precision: 5, scale: 1 }),
+  temperatureC: decimal("temperatureC", { precision: 4, scale: 1 }),
+  glucoseMgDl: int("glucoseMgDl"),
+  painScore: int("painScore"),
+  abnormalFlagsJson: text("abnormalFlagsJson"),
+  observedAt: timestamp("observedAt").defaultNow().notNull(),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("clinical_vitals_idempotency_idx").on(table.idempotencyKey),
+  patientTimeIdx: index("clinical_vitals_patient_time_idx").on(table.organizationId, table.branchId, table.patientId, table.observedAt),
+  triageIdx: index("clinical_vitals_triage_idx").on(table.triageCaseId),
+}));
+
+export const medicationAdministrationRecords = mysqlTable("medication_administration_records", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  patientId: int("patientId").notNull(),
+  encounterId: int("encounterId"),
+  medicationName: varchar("medicationName", { length: 220 }).notNull(),
+  dose: varchar("dose", { length: 120 }).notNull(),
+  route: mysqlEnum("route", ["oral", "iv", "im", "sc", "inhaled", "topical", "rectal", "other"]).notNull(),
+  scheduledAt: timestamp("scheduledAt").notNull(),
+  status: mysqlEnum("status", ["scheduled", "given", "held", "refused", "missed", "cancelled"]).default("scheduled").notNull(),
+  fiveRightsConfirmed: int("fiveRightsConfirmed").default(0).notNull(),
+  administeredByUserId: int("administeredByUserId"),
+  administeredAt: timestamp("administeredAt"),
+  outcomeNoteEncrypted: text("outcomeNoteEncrypted"),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("mar_idempotency_idx").on(table.idempotencyKey),
+  dueIdx: index("mar_due_idx").on(table.organizationId, table.branchId, table.status, table.scheduledAt),
+  patientIdx: index("mar_patient_idx").on(table.organizationId, table.patientId, table.scheduledAt),
+}));
+
+export const facilityAssets = mysqlTable("facility_assets", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  assetTag: varchar("assetTag", { length: 80 }).notNull(),
+  nameAr: varchar("nameAr", { length: 220 }).notNull(),
+  nameEn: varchar("nameEn", { length: 220 }),
+  category: mysqlEnum("category", ["biomedical", "facility", "it", "vehicle", "furniture", "other"]).default("biomedical").notNull(),
+  location: varchar("location", { length: 220 }),
+  manufacturer: varchar("manufacturer", { length: 160 }),
+  model: varchar("model", { length: 160 }),
+  serialNumber: varchar("serialNumber", { length: 160 }),
+  status: mysqlEnum("status", ["in_service", "under_maintenance", "out_of_service", "retired"]).default("in_service").notNull(),
+  calibrationDueAt: timestamp("calibrationDueAt"),
+  maintenanceDueAt: timestamp("maintenanceDueAt"),
+  purchaseCost: decimal("purchaseCost", { precision: 14, scale: 2 }),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  tagIdx: uniqueIndex("facility_assets_tag_idx").on(table.organizationId, table.branchId, table.assetTag),
+  scopeStatusIdx: index("facility_assets_scope_status_idx").on(table.organizationId, table.branchId, table.status),
+}));
+
+export const facilityMaintenanceTickets = mysqlTable("facility_maintenance_tickets", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  assetId: int("assetId"),
+  title: varchar("title", { length: 240 }).notNull(),
+  description: text("description"),
+  priority: mysqlEnum("priority", ["low", "normal", "high", "critical"]).default("normal").notNull(),
+  status: mysqlEnum("status", ["open", "in_progress", "resolved", "closed", "cancelled"]).default("open").notNull(),
+  assignedToUserId: int("assignedToUserId"),
+  resolutionNote: text("resolutionNote"),
+  resolvedAt: timestamp("resolvedAt"),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("facility_tickets_idempotency_idx").on(table.idempotencyKey),
+  scopeStatusIdx: index("facility_tickets_scope_status_idx").on(table.organizationId, table.branchId, table.status),
+  assetIdx: index("facility_tickets_asset_idx").on(table.assetId),
+}));
+
+export const coldChainUnits = mysqlTable("cold_chain_units", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  assetId: int("assetId"),
+  nameAr: varchar("nameAr", { length: 220 }).notNull(),
+  location: varchar("location", { length: 220 }),
+  minTemperatureC: decimal("minTemperatureC", { precision: 5, scale: 1 }).notNull(),
+  maxTemperatureC: decimal("maxTemperatureC", { precision: 5, scale: 1 }).notNull(),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  scopeIdx: index("cold_chain_units_scope_idx").on(table.organizationId, table.branchId, table.active),
+}));
+
+export const coldChainTemperatureLogs = mysqlTable("cold_chain_temperature_logs", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  unitId: int("unitId").notNull(),
+  temperatureC: decimal("temperatureC", { precision: 5, scale: 1 }).notNull(),
+  excursion: int("excursion").default(0).notNull(),
+  acknowledgedByUserId: int("acknowledgedByUserId"),
+  acknowledgedAt: timestamp("acknowledgedAt"),
+  correctiveAction: text("correctiveAction"),
+  recordedAt: timestamp("recordedAt").defaultNow().notNull(),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("cold_chain_logs_idempotency_idx").on(table.idempotencyKey),
+  unitTimeIdx: index("cold_chain_logs_unit_time_idx").on(table.organizationId, table.branchId, table.unitId, table.recordedAt),
+  excursionIdx: index("cold_chain_logs_excursion_idx").on(table.organizationId, table.branchId, table.excursion, table.acknowledgedAt),
+}));
+
+export const medicalWasteLogs = mysqlTable("medical_waste_logs", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  category: mysqlEnum("category", ["infectious", "sharps", "pharmaceutical", "chemical", "pathological", "general"]).notNull(),
+  weightKg: decimal("weightKg", { precision: 10, scale: 3 }).notNull(),
+  sourceDepartment: varchar("sourceDepartment", { length: 160 }),
+  contractorName: varchar("contractorName", { length: 220 }),
+  manifestReference: varchar("manifestReference", { length: 160 }),
+  status: mysqlEnum("status", ["stored", "ready_for_pickup", "collected", "disposed"]).default("stored").notNull(),
+  collectedAt: timestamp("collectedAt"),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("medical_waste_idempotency_idx").on(table.idempotencyKey),
+  scopeStatusIdx: index("medical_waste_scope_status_idx").on(table.organizationId, table.branchId, table.status),
+}));
+
+export const staffCredentials = mysqlTable("staff_credentials", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId"),
+  employeeProfileId: int("employeeProfileId"),
+  staffName: varchar("staffName", { length: 220 }).notNull(),
+  credentialType: mysqlEnum("credentialType", ["professional_license", "board_certification", "bls", "acls", "infection_control_training", "fire_safety_training", "other_training", "other"]).notNull(),
+  credentialNumberMasked: varchar("credentialNumberMasked", { length: 40 }),
+  issuedAt: timestamp("issuedAt"),
+  expiresAt: timestamp("expiresAt"),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  scopeExpiryIdx: index("staff_credentials_scope_expiry_idx").on(table.organizationId, table.branchId, table.expiresAt),
+  employeeIdx: index("staff_credentials_employee_idx").on(table.employeeProfileId),
+}));
+
+/** Country packs EG/SA/OM (0069): per-branch tax settings, product tax
+ * treatments, e-invoice DRAFTS (manual submission recording only,
+ * credential gate NOT_CONFIGURED — Medora never submits to ETA/ZATCA/
+ * OTA) and configurable insurance payer records (no eligibility or
+ * claim submission to UHIA/CHI/NPHIES or any payer). */
+export const countryTaxSettings = mysqlTable("country_tax_settings", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  jurisdictionId: int("jurisdictionId"),
+  countryCode: varchar("countryCode", { length: 2 }).notNull(),
+  currencyCode: varchar("currencyCode", { length: 3 }).notNull(),
+  currencyDecimals: int("currencyDecimals").notNull(),
+  vatRatePercent: decimal("vatRatePercent", { precision: 5, scale: 2 }).notNull(),
+  pricesIncludeTax: int("pricesIncludeTax").default(0).notNull(),
+  sellerName: varchar("sellerName", { length: 240 }),
+  sellerTaxNumber: varchar("sellerTaxNumber", { length: 40 }),
+  eInvoiceProfile: mysqlEnum("eInvoiceProfile", ["eta", "zatca", "ota"]).notNull(),
+  verifiedLocally: int("verifiedLocally").default(0).notNull(),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  scopeCountryIdx: uniqueIndex("country_tax_settings_scope_country_idx").on(table.organizationId, table.branchId, table.countryCode),
+}));
+
+export const productTaxTreatments = mysqlTable("product_tax_treatments", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId"),
+  countryCode: varchar("countryCode", { length: 2 }).notNull(),
+  productId: int("productId").notNull(),
+  categoryCode: varchar("categoryCode", { length: 80 }).notNull(),
+  treatment: mysqlEnum("treatment", ["standard", "exempt", "zero_rated", "out_of_scope"]).default("standard").notNull(),
+  vatRatePercent: decimal("vatRatePercent", { precision: 5, scale: 2 }),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  scopeProductIdx: uniqueIndex("product_tax_treatments_scope_product_idx").on(table.organizationId, table.countryCode, table.productId),
+}));
+
+export const eInvoiceDrafts = mysqlTable("e_invoice_drafts", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  jurisdictionId: int("jurisdictionId"),
+  countryCode: varchar("countryCode", { length: 2 }).notNull(),
+  profile: mysqlEnum("profile", ["eta", "zatca", "ota"]).notNull(),
+  taxInvoiceId: int("taxInvoiceId"),
+  saleId: int("saleId"),
+  invoiceNumber: varchar("invoiceNumber", { length: 80 }).notNull(),
+  status: mysqlEnum("status", ["draft", "ready", "submitted_externally", "accepted", "rejected", "cancelled"]).default("draft").notNull(),
+  credentialGate: mysqlEnum("credentialGate", ["not_configured", "test_ready", "production_ready"]).default("not_configured").notNull(),
+  currencyCode: varchar("currencyCode", { length: 3 }).notNull(),
+  subtotalNet: decimal("subtotalNet", { precision: 14, scale: 3 }).notNull(),
+  taxAmount: decimal("taxAmount", { precision: 14, scale: 3 }).notNull(),
+  totalGross: decimal("totalGross", { precision: 14, scale: 3 }).notNull(),
+  sellerName: varchar("sellerName", { length: 240 }).notNull(),
+  sellerTaxNumber: varchar("sellerTaxNumber", { length: 40 }).notNull(),
+  buyerName: varchar("buyerName", { length: 240 }),
+  buyerIdMasked: varchar("buyerIdMasked", { length: 40 }),
+  buyerIdHash: varchar("buyerIdHash", { length: 128 }),
+  payloadJson: text("payloadJson").notNull(),
+  payloadXml: text("payloadXml"),
+  qrPayload: text("qrPayload"),
+  manualExternalReference: varchar("manualExternalReference", { length: 240 }),
+  manualStatusNote: text("manualStatusNote"),
+  issuedAt: timestamp("issuedAt").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("e_invoice_drafts_idempotency_idx").on(table.idempotencyKey),
+  scopeStatusIdx: index("e_invoice_drafts_scope_status_idx").on(table.organizationId, table.branchId, table.countryCode, table.status),
+  numberIdx: index("e_invoice_drafts_number_idx").on(table.organizationId, table.invoiceNumber),
+}));
+
+export const countryPayerProfiles = mysqlTable("country_payer_profiles", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId"),
+  countryCode: varchar("countryCode", { length: 2 }).notNull(),
+  payerCode: varchar("payerCode", { length: 80 }).notNull(),
+  payerNameAr: varchar("payerNameAr", { length: 240 }).notNull(),
+  payerNameEn: varchar("payerNameEn", { length: 240 }),
+  payerType: mysqlEnum("payerType", ["government", "private", "tpa"]).notNull(),
+  schemeCode: varchar("schemeCode", { length: 40 }).notNull(),
+  memberIdHintAr: varchar("memberIdHintAr", { length: 240 }),
+  externalGate: mysqlEnum("externalGate", ["not_configured", "test_ready", "production_ready"]).default("not_configured").notNull(),
+  active: int("active").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  scopePayerIdx: uniqueIndex("country_payer_profiles_scope_payer_idx").on(table.organizationId, table.countryCode, table.payerCode),
+}));

@@ -18,7 +18,7 @@
  *   sits next to the envelope; patient data exists only inside the
  *   encrypted envelope, never in the repo, logs, or the sidecar.
  * - Coverage: every organization-scoped table in drizzle/schema.ts plus
- *   delivery orders/tracking and GP-MAX (127 tables), including users
+ *   delivery orders/tracking and GP-MAX (140 tables), including users
  *   (profile/role only), RBAC, sale/PO/e-prescription/claim lines, clinical,
  *   tax, insurance, HR, WhatsApp opt-ins/messages. Child tables without an
  *   organization column are scoped through their parent row (IN-subquery),
@@ -109,6 +109,19 @@ import {
   compoundingPreparations,
   compoundingPreparationComponents,
   legacyLedgerMigrations,
+  emergencyTriageCases,
+  clinicalVitalObservations,
+  medicationAdministrationRecords,
+  facilityAssets,
+  facilityMaintenanceTickets,
+  coldChainUnits,
+  coldChainTemperatureLogs,
+  medicalWasteLogs,
+  staffCredentials,
+  countryTaxSettings,
+  productTaxTreatments,
+  eInvoiceDrafts,
+  countryPayerProfiles,
   healthcarePatients,
   healthcareReferrals,
   heldInvoices,
@@ -439,7 +452,7 @@ export const BACKUP_EXCLUDED_TABLES: Record<string, string> = {
 };
 
 /**
- * All critical tables (127): fit for a 512 MB instance via chunked reads
+ * All critical tables (140): fit for a 512 MB instance via chunked reads
  * and the loud byte cap; credential tables excluded (above).
  * branchAlerts.organizationId is excluded at SELECT: it exists in the
  * Drizzle schema but no migration created that column, so selecting it
@@ -502,6 +515,19 @@ export const BACKUP_CORE_TABLES: TableSpec[] = [
   { name: "compoundingPreparations", table: compoundingPreparations, scope: "orgBranch" },
   { name: "compoundingPreparationComponents", table: compoundingPreparationComponents, scope: "child", fk: "preparationId", parent: compoundingPreparations, parentKey: "id", parentScope: "orgBranch" },
   { name: "legacyLedgerMigrations", table: legacyLedgerMigrations, scope: "orgBranch" },
+  { name: "emergencyTriageCases", table: emergencyTriageCases, scope: "orgBranch" },
+  { name: "clinicalVitalObservations", table: clinicalVitalObservations, scope: "orgBranch" },
+  { name: "medicationAdministrationRecords", table: medicationAdministrationRecords, scope: "orgBranch" },
+  { name: "facilityAssets", table: facilityAssets, scope: "orgBranch" },
+  { name: "facilityMaintenanceTickets", table: facilityMaintenanceTickets, scope: "orgBranch" },
+  { name: "coldChainUnits", table: coldChainUnits, scope: "orgBranch" },
+  { name: "coldChainTemperatureLogs", table: coldChainTemperatureLogs, scope: "orgBranch" },
+  { name: "medicalWasteLogs", table: medicalWasteLogs, scope: "orgBranch" },
+  { name: "staffCredentials", table: staffCredentials, scope: "orgBranch" },
+  { name: "countryTaxSettings", table: countryTaxSettings, scope: "orgBranch" },
+  { name: "productTaxTreatments", table: productTaxTreatments, scope: "orgBranch" },
+  { name: "eInvoiceDrafts", table: eInvoiceDrafts, scope: "orgBranch" },
+  { name: "countryPayerProfiles", table: countryPayerProfiles, scope: "orgBranch" },
   { name: "healthcareEncounters", table: healthcareEncounters, scope: "orgBranch" },
   { name: "healthcareAppointments", table: healthcareAppointments, scope: "orgBranch" },
   { name: "healthcareReferrals", table: healthcareReferrals, scope: "org" },
