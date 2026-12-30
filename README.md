@@ -12,7 +12,7 @@
 </p>
 <p align="center">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Node-blue" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-1052%20passing-brightgreen" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-1069%20passing-brightgreen" />
   <img alt="License" src="https://img.shields.io/badge/license-see%20LICENSE-lightgrey" />
 </p>
 
@@ -83,7 +83,7 @@ the operator; passwords are never committed to this repository.
 
 React 19 + Vite + Tailwind · Node/Express + tRPC + Zod ·
 Drizzle ORM on MySQL/MariaDB/TiDB · Capacitor (Android) · Electron (Windows) ·
-Vitest + Playwright (1052 tests passing, 8 skipped) · Node ≥ 22 · pnpm 10.34.5
+Vitest + Playwright (1069 tests passing, 8 skipped) · Node ≥ 22 · pnpm 10.34.5
 
 ## Run / build
 

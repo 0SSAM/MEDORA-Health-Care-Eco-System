@@ -5,9 +5,10 @@ import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
 import { auditLogs, branches, branchJurisdictions, branchUsers, healthcareAdmissions, healthcareAppointments, healthcareBeds, healthcareClinicalOrders, healthcareEncounters, healthcareFacilities, healthcarePatientNameTokens, healthcarePatients, healthcareReferrals, hospitalBillingAccounts, insuranceAppeals, insuranceClaimLines, insuranceClaims, insuranceMembers, insurancePayerContracts, insurancePreauthorizations, insuranceRemittances, gaharReadinessProfiles, gaharCriteria, gaharEvidence, gaharCorrectiveActions, gaharQualityIndicators, jurisdictionProfiles, organizationMemberships } from "../../drizzle/schema";
 import { hashAuditRecord } from "../domain/internal-auth";
-import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes, patientNameBlindIndexTokens, patientSearchTokenHashes } from "../domain/patient-registration";
+import { decryptPatientValue, encryptPatientValue as encryptPatientValueOrThrow, isPatientRegistrarRole, patientLookupHash, patientLookupHashes, patientNameBlindIndexTokens, patientSearchTokenHashes, insuranceMemberReferenceHash } from "../domain/patient-registration";
 import { matchesPatientSearch, normalizeDigits, normalizeEgyptianMobile, patientSearchTokens, validatePatientRegistration } from "../../shared/patient-registration";
 import { canTransitionClaim, EXTERNAL_CLAIM_STATUSES } from "../domain/insurance-claim-policy";
+import { canAppealClaim, canTransitionAppeal } from "../domain/compounding-policy";
 import { canCreateReferral, canPlaceClinicalOrder, canRecordClinicalResult, canRecordResultForOrderStatus, canViewClinicalResult, canViewResultForOrderStatus, isEncounterOpenForClinicalWork, isResultableOrderType, isValidReferralTargetBranch } from "../domain/clinical-spine-policy";
 
 const facilityType = z.enum(["government_hospital", "private_hospital", "primary_care", "laboratory", "radiology", "rehabilitation"]);
@@ -505,6 +506,19 @@ export const egyptHealthcareRouter = router({
     }
   }),
 
+  /** Explicit admin/registrar trigger for the lazy patient name blind
+   * index backfill (migration 0066), so a branch can be fully indexed
+   * on demand instead of only during searches. Idempotent. */
+  backfillPatientNameIndex: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertPatientRegistrar(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const complete = await backfillPatientNameTokens(db, input);
+    await writeClinicalAudit(db, { userId: ctx.user.id, organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, action: "healthcare_patient_name_index_backfilled", entityType: "healthcare_patient", entityId: 0 });
+    return { complete };
+  }),
+
   referrals: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive() })).query(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
@@ -515,6 +529,83 @@ export const egyptHealthcareRouter = router({
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId);
     return db.select({ id: insuranceMembers.id, patientId: insuranceMembers.patientId, payerCode: insuranceMembers.payerCode, eligibilityStatus: insuranceMembers.eligibilityStatus, sourceStatus: insuranceMembers.sourceStatus, lastVerifiedAt: insuranceMembers.lastVerifiedAt, createdAt: insuranceMembers.createdAt }).from(insuranceMembers).where(and(eq(insuranceMembers.organizationId, input.organizationId), eq(insuranceMembers.jurisdictionId, input.jurisdictionId))).orderBy(desc(insuranceMembers.updatedAt)).limit(200);
+  }),
+
+
+  /** Insurance members CRUD (internal record; eligibility is not verified
+   * with any payer — sourceStatus stays internal, external NOT_CONFIGURED).
+   * The member reference itself is never stored: only a keyed HMAC hash. */
+  createMember: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(),
+    patientId: z.number().int().positive(), payerCode: z.string().regex(/^[A-Z0-9._-]{2,80}$/i),
+    memberReference: z.string().trim().min(2).max(120),
+    eligibilityStatus: z.enum(["unknown", "pending", "active", "inactive", "expired", "blocked"]).default("unknown"),
+    coverageStart: z.date().optional(), coverageEnd: z.date().optional(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    if (input.coverageStart && input.coverageEnd && input.coverageEnd <= input.coverageStart) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Coverage end must be after coverage start" });
+    }
+    const patient = (await db.select({ id: healthcarePatients.id }).from(healthcarePatients)
+      .where(and(eq(healthcarePatients.id, input.patientId), eq(healthcarePatients.organizationId, input.organizationId), eq(healthcarePatients.jurisdictionId, input.jurisdictionId))).limit(1))[0];
+    if (!patient) throw new TRPCError({ code: "NOT_FOUND", message: "Patient is not available in the active scope" });
+    const payerCode = input.payerCode.toUpperCase();
+    let memberReferenceHash: string;
+    try { memberReferenceHash = insuranceMemberReferenceHash(payerCode, input.memberReference); }
+    catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Clinical encryption key is not configured" }); }
+    try {
+      const inserted = await db.insert(insuranceMembers).values({
+        organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, patientId: input.patientId,
+        payerCode, memberReferenceHash, eligibilityStatus: input.eligibilityStatus,
+        coverageStart: input.coverageStart, coverageEnd: input.coverageEnd,
+        sourceStatus: "internal", createdByUserId: ctx.user.id,
+      });
+      return { memberId: Number(inserted[0].insertId), externalEligibility: "NOT_CONFIGURED" as const };
+    } catch (error) {
+      const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
+      if (code === "ER_DUP_ENTRY") throw new TRPCError({ code: "CONFLICT", message: "This member reference already exists for the payer" });
+      throw error;
+    }
+  }),
+
+  updateMember: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(),
+    memberId: z.number().int().positive(),
+    eligibilityStatus: z.enum(["unknown", "pending", "active", "inactive", "expired", "blocked"]).optional(),
+    coverageStart: z.date().nullable().optional(), coverageEnd: z.date().nullable().optional(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const member = (await db.select().from(insuranceMembers)
+      .where(and(eq(insuranceMembers.id, input.memberId), eq(insuranceMembers.organizationId, input.organizationId), eq(insuranceMembers.jurisdictionId, input.jurisdictionId))).limit(1))[0];
+    if (!member) throw new TRPCError({ code: "NOT_FOUND", message: "Insurance member not found in scope" });
+    const coverageStart = input.coverageStart === undefined ? member.coverageStart : input.coverageStart;
+    const coverageEnd = input.coverageEnd === undefined ? member.coverageEnd : input.coverageEnd;
+    if (coverageStart && coverageEnd && new Date(coverageEnd) <= new Date(coverageStart)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Coverage end must be after coverage start" });
+    }
+    await db.update(insuranceMembers).set({
+      ...(input.eligibilityStatus ? { eligibilityStatus: input.eligibilityStatus } : {}),
+      coverageStart, coverageEnd,
+    }).where(and(eq(insuranceMembers.id, member.id), eq(insuranceMembers.organizationId, input.organizationId)));
+    return { memberId: member.id, externalEligibility: "NOT_CONFIGURED" as const };
+  }),
+
+  /** Deactivate = eligibility blocked + coverage ended now; row is kept
+   * because claims reference it (no hard delete of insurance history). */
+  deactivateMember: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(),
+    memberId: z.number().int().positive(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const member = (await db.select({ id: insuranceMembers.id }).from(insuranceMembers)
+      .where(and(eq(insuranceMembers.id, input.memberId), eq(insuranceMembers.organizationId, input.organizationId), eq(insuranceMembers.jurisdictionId, input.jurisdictionId))).limit(1))[0];
+    if (!member) throw new TRPCError({ code: "NOT_FOUND", message: "Insurance member not found in scope" });
+    await db.update(insuranceMembers).set({ eligibilityStatus: "blocked", coverageEnd: new Date() })
+      .where(and(eq(insuranceMembers.id, member.id), eq(insuranceMembers.organizationId, input.organizationId)));
+    return { memberId: member.id, eligibilityStatus: "blocked" as const };
   }),
 
   createBed: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), facilityId: z.number().int().positive(), wardCode: z.string().min(1).max(80), bedCode: z.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
@@ -606,8 +697,48 @@ export const egyptHealthcareRouter = router({
   createAppeal: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), claimId: z.number().int().positive(), reason: z.string().min(3).max(5000) })).mutation(async ({ ctx, input }) => {
     const db = dbOrThrow(await getDb());
     await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
-    const inserted = await db.insert(insuranceAppeals).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, claimId: input.claimId, reasonEncrypted: encryptPatientValue(input.reason), status: "draft", credentialGate: "not_configured", createdByUserId: ctx.user.id });
-    return { appealId: Number(inserted[0].insertId), externalSubmission: "blocked" as const };
+    const claim = (await db.select({ id: insuranceClaims.id, status: insuranceClaims.status }).from(insuranceClaims)
+      .where(and(eq(insuranceClaims.id, input.claimId), eq(insuranceClaims.organizationId, input.organizationId), eq(insuranceClaims.jurisdictionId, input.jurisdictionId), eq(insuranceClaims.branchId, input.branchId))).limit(1))[0];
+    if (!claim) throw new TRPCError({ code: "NOT_FOUND", message: "Insurance claim not found in scope" });
+    if (!canAppealClaim(claim.status)) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Claim in status ${claim.status} cannot be appealed; only rejected/partially_approved/approved claims can` });
+    }
+    const appealId = await db.transaction(async tx => {
+      const inserted = await tx.insert(insuranceAppeals).values({ organizationId: input.organizationId, jurisdictionId: input.jurisdictionId, branchId: input.branchId, claimId: input.claimId, reasonEncrypted: encryptPatientValue(input.reason), status: "draft", credentialGate: "not_configured", createdByUserId: ctx.user.id });
+      // Wired to the claims system of record: the claim itself moves to
+      // "appealed" (allowed from rejected/partially_approved/approved).
+      await tx.update(insuranceClaims).set({ status: "appealed" })
+        .where(and(eq(insuranceClaims.id, claim.id), eq(insuranceClaims.status, claim.status)));
+      return Number(inserted[0].insertId);
+    });
+    return { appealId, claimStatus: "appealed" as const, externalSubmission: "NOT_CONFIGURED" as const };
+  }),
+
+  /** Internal appeal workflow. "submitted" = submitted for internal
+   * review only; nothing is sent to a payer (NOT_CONFIGURED). Accepting
+   * an appeal returns the claim to under_review for re-adjudication. */
+  transitionAppeal: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(),
+    appealId: z.number().int().positive(),
+    toStatus: z.enum(["submitted", "under_review", "accepted", "rejected", "withdrawn"]),
+  })).mutation(async ({ ctx, input }) => {
+    const db = dbOrThrow(await getDb());
+    await assertEgyptScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId, input.branchId);
+    const appeal = (await db.select().from(insuranceAppeals)
+      .where(and(eq(insuranceAppeals.id, input.appealId), eq(insuranceAppeals.organizationId, input.organizationId), eq(insuranceAppeals.jurisdictionId, input.jurisdictionId), eq(insuranceAppeals.branchId, input.branchId))).limit(1))[0];
+    if (!appeal) throw new TRPCError({ code: "NOT_FOUND", message: "Appeal not found in scope" });
+    if (!canTransitionAppeal(appeal.status, input.toStatus)) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Appeal cannot move from ${appeal.status} to ${input.toStatus}` });
+    }
+    await db.transaction(async tx => {
+      await tx.update(insuranceAppeals).set({ status: input.toStatus })
+        .where(and(eq(insuranceAppeals.id, appeal.id), eq(insuranceAppeals.status, appeal.status)));
+      if (input.toStatus === "accepted") {
+        await tx.update(insuranceClaims).set({ status: "under_review" })
+          .where(and(eq(insuranceClaims.id, appeal.claimId), eq(insuranceClaims.status, "appealed")));
+      }
+    });
+    return { appealId: appeal.id, status: input.toStatus, externalSubmission: "NOT_CONFIGURED" as const };
   }),
 
   beds: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive() })).query(async ({ ctx, input }) => {

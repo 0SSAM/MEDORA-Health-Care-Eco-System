@@ -23,6 +23,18 @@ describe("ledger reconciliation", () => {
     expect(notes[2]).toContain("cash_book_vs_gl_cash_difference:50");
   });
 
+  it("reports migrated legacy journal and unallocated 1990 clearing", () => {
+    const notes = ledgerDiscrepancies({
+      gl: { debit: 150, credit: 150, entries: 4, balanced: true, difference: 0 },
+      legacyJournal: { debit: 50, credit: 50, entries: 2, balanced: true, difference: 0 },
+      paymentsNet: 10, glCashBalance: 10,
+      migratedLegacyJournalDebit: 50, clearing1990Balance: -30,
+    });
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain("legacy_journal_migrated");
+    expect(notes[1]).toContain("payments_clearing_1990_unallocated:-30");
+  });
+
   it("reports no discrepancies when GL is balanced and cash agrees", () => {
     expect(ledgerDiscrepancies({
       gl: { debit: 10, credit: 10, entries: 2, balanced: true, difference: 0 },

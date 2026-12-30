@@ -69,6 +69,12 @@ export function patientLookupHash(kind: "nationalId" | "phone", normalizedValue:
   return createHmac("sha256", clinicalKey()).update(`MEDORA-PATIENT-${kind}:${normalizedValue}`).digest("hex");
 }
 
+/** Keyed hash of an insurance member reference; plaintext is never stored. */
+export function insuranceMemberReferenceHash(payerCode: string, memberReference: string): string {
+  const normalized = memberReference.trim().toUpperCase().replace(/\s+/g, "");
+  return createHmac("sha256", clinicalKey()).update(`MEDORA-INSURANCE-MEMBER:${payerCode.trim().toUpperCase()}:${normalized}`).digest("hex");
+}
+
 export function legacyPatientLookupHash(normalizedValue: string): string {
   return createHash("sha256").update(normalizedValue).digest("hex");
 }

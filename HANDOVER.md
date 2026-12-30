@@ -1,6 +1,6 @@
 # MEDORA handover — تسليم المشروع
 
-Last refreshed: 2026-12-30 (P1 phase). This file describes the current
+Last refreshed: 2026-12-30 (compounding/insurance/ledger-migration phase). This file describes the current
 state; dated audit/report files under `docs/` are historical snapshots
 (see `docs/README.md`).
 
@@ -39,13 +39,26 @@ Drizzle/MySQL-compatible TiDB).
   and production credentials exist — nothing is sent to payers.
 - Ledger: ERP general ledger (`general_ledger_accounts/entries`) for
   POS, erp.accounting and the finance hub. Legacy
-  chart_of_accounts/journal_* tables, the payments cash book and the
-  supplier/customer balance subledger are read-only reconciliation
-  comparisons (`finance.reconciliation`, `/finance-hub`).
+  chart_of_accounts/journal_* tables and the payments cash book can be
+  migrated into the GL with `finance.migrateLegacyLedger` (Finance Hub
+  preview + run; idempotent markers in `legacy_ledger_migrations`,
+  migration 0067; historical payments only before an admin-confirmed
+  cutoff, posting cash 1010 vs clearing 1990 — allocate the 1990
+  balance with a manual journal once its source is identified).
+  Reconciliation (`finance.reconciliation`, `/finance-hub`) shows
+  migrated totals, the 1990 balance, and the party balance subledger.
+- Compounding: BOMs in `erp_boms`/`erp_bom_lines` (create from UI,
+  draft → approved → obsolete); preparation batches
+  (`compounding_preparations` + components, migration 0067) FEFO-deduct
+  component stock on start, with sterile tracking (batch/lot,
+  preparer/checker four-eyes, beyond-use date, status workflow).
+- Insurance members/appeals/coverage rules have full internal CRUD UI;
+  appeals move the claim itself (`appealed` → `under_review` on accept).
+  External payer submission/eligibility remains NOT_CONFIGURED.
 - Patient names: AES-256-GCM encrypted; name search uses an HMAC
   n-gram blind index (`healthcare_patient_name_tokens`, migration
   0066, lazy backfill). National ID / mobile use keyed HMAC lookup.
-- Backup: scheduled AES-256-GCM encrypted backup, 124 tables
+- Backup: scheduled AES-256-GCM encrypted backup, 127 tables
   (no credentials/sessions/password hashes), restore dry-run verified.
   The encryption key exists only in Render — copy it to a password
   manager (open item).
@@ -82,10 +95,10 @@ curl https://medora-health-care-eco-system.onrender.com/healthz
   manager.
 - Confirm GitHub Actions green; install APK 1.4 over 1.3 and test
   Windows Setup on a real PC.
-- Future scoped work: broader offline coverage, compounding BOM stock
-  deduction + sterile tracking, external insurance submission
-  (connector NOT_CONFIGURED), paid/compliant hosting before real
-  patient data.
+- Future scoped work: broader offline coverage, external insurance
+  submission (connector NOT_CONFIGURED), paid/compliant hosting before
+  real patient data. Run the legacy-ledger migration once from Finance
+  Hub (preview first) and allocate any 1990 clearing balance.
 
 ## Working agreements
 

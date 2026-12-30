@@ -4136,7 +4136,7 @@ function ModulePanel({
   if (active === "compounding")
     return (
       <LazyWorkspace resetKey={workspaceResetKey}>
-        <CompoundingWorkspace organizationId={organizationId} />
+        <CompoundingWorkspace organizationId={organizationId} branchId={branchId} />
       </LazyWorkspace>
     );
   if (active === "catalog") return <CatalogWorkspace />;

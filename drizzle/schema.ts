@@ -1839,3 +1839,61 @@ export const whatsappMessages = mysqlTable("whatsapp_messages", {
   idempotencyIdx: uniqueIndex("uq_wa_msg_idempotency").on(table.organizationId, table.idempotencyKey),
   queueIdx: index("idx_wa_msg_queue").on(table.status, table.nextAttemptAt),
 }));
+
+/** Compounding preparations (0067): one physical batch from an approved
+ * erp_boms BOM; components hold the FEFO stock-deduction allocations. */
+export const compoundingPreparations = mysqlTable("compounding_preparations", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  bomId: int("bomId").notNull(),
+  productId: int("productId").notNull(),
+  batchLot: varchar("batchLot", { length: 80 }).notNull(),
+  sterile: int("sterile").default(0).notNull(),
+  status: mysqlEnum("status", ["planned", "in_preparation", "pending_check", "released", "rejected", "dispensed", "expired", "cancelled"]).default("planned").notNull(),
+  batchCount: decimal("batchCount", { precision: 14, scale: 3 }).default("1").notNull(),
+  yieldQuantity: decimal("yieldQuantity", { precision: 14, scale: 3 }).default("0").notNull(),
+  preparedByUserId: int("preparedByUserId"),
+  checkedByUserId: int("checkedByUserId"),
+  preparedAt: timestamp("preparedAt"),
+  beyondUseDate: timestamp("beyondUseDate").notNull(),
+  idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),
+  stockDeductedAt: timestamp("stockDeductedAt"),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  idempotencyIdx: uniqueIndex("compounding_preparations_idempotency_idx").on(table.idempotencyKey),
+  lotIdx: uniqueIndex("compounding_preparations_lot_idx").on(table.organizationId, table.branchId, table.batchLot),
+  scopeStatusIdx: index("compounding_preparations_scope_status_idx").on(table.organizationId, table.branchId, table.status),
+}));
+
+export const compoundingPreparationComponents = mysqlTable("compounding_preparation_components", {
+  id: int("id").autoincrement().primaryKey(),
+  preparationId: int("preparationId").notNull(),
+  componentProductId: int("componentProductId").notNull(),
+  inventoryBatchId: int("inventoryBatchId").notNull(),
+  batchNumber: varchar("batchNumber", { length: 80 }).notNull(),
+  expiryDate: timestamp("expiryDate").notNull(),
+  requiredQuantity: decimal("requiredQuantity", { precision: 14, scale: 3 }).notNull(),
+  deductedQuantity: decimal("deductedQuantity", { precision: 14, scale: 3 }).default("0").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({ preparationIdx: index("compounding_components_preparation_idx").on(table.preparationId) }));
+
+/** Legacy ledger -> GL migration markers (0067); unique source key is
+ * the idempotency guard against double-posting on re-run. */
+export const legacyLedgerMigrations = mysqlTable("legacy_ledger_migrations", {
+  id: int("id").autoincrement().primaryKey(),
+  organizationId: int("organizationId").notNull(),
+  branchId: int("branchId").notNull(),
+  sourceType: varchar("sourceType", { length: 40 }).notNull(),
+  sourceId: varchar("sourceId", { length: 80 }).notNull(),
+  entryGroupId: varchar("entryGroupId", { length: 80 }).notNull(),
+  debitTotal: decimal("debitTotal", { precision: 14, scale: 2 }).default("0").notNull(),
+  creditTotal: decimal("creditTotal", { precision: 14, scale: 2 }).default("0").notNull(),
+  migratedByUserId: int("migratedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  sourceIdx: uniqueIndex("legacy_ledger_migrations_source_idx").on(table.organizationId, table.sourceType, table.sourceId),
+  scopeIdx: index("legacy_ledger_migrations_scope_idx").on(table.organizationId, table.branchId, table.sourceType),
+}));

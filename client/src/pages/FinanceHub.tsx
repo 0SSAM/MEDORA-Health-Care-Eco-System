@@ -16,6 +16,7 @@ export default function FinanceHubPage() {
   const [payDir, setPayDir] = useState<"in" | "out">("in");
   const [payAmt, setPayAmt] = useState(300);
   const [flash, setFlash] = useState("");
+  const [paymentsBefore, setPaymentsBefore] = useState("");
 
   const coa = trpc.finance.chartOfAccounts.useQuery(S, { retry: false });
   const tb = trpc.finance.trialBalance.useQuery(S, { retry: false });
@@ -23,6 +24,15 @@ export default function FinanceHubPage() {
   const reconciliation = trpc.finance.reconciliation.useQuery(S, { retry: false });
   const post = trpc.finance.postJournal.useMutation({
     onSuccess: (d) => { setFlash(`✓ قيد رقم ${d.journalEntryId} بإجمالي ${d.total}`); tb.refetch(); },
+    onError: (e) => setFlash("✗ " + e.message),
+  });
+  const migrate = trpc.finance.migrateLegacyLedger.useMutation({
+    onSuccess: (d) => {
+      setFlash(d.dryRun
+        ? `معاينة الترحيل: ${"journalToMigrate" in d ? d.journalToMigrate : 0} قيد قديم + ${"paymentsToMigrate" in d ? d.paymentsToMigrate : 0} دفعة، إجمالي مدين ${d.debitTotal}، متخطى (مُرحّل سابقاً) ${d.skippedAlreadyMigrated}، غير متوازن ${d.skippedUnbalancedJournalIds.length}`
+        : `✓ تم ترحيل ${"migratedJournal" in d ? d.migratedJournal : 0} قيد قديم و${"migratedPayments" in d ? d.migratedPayments : 0} دفعة إلى GL (إجمالي ${d.debitTotal})؛ إعادة التشغيل آمنة ولا تُكرر الترحيل`);
+      reconciliation.refetch(); tb.refetch(); cash.refetch();
+    },
     onError: (e) => setFlash("✗ " + e.message),
   });
   const pay = trpc.finance.recordPayment.useMutation({
@@ -128,6 +138,22 @@ export default function FinanceHubPage() {
             </div>
           ) : (
             <p className="text-sm text-slate-500">جارٍ تحميل المطابقة…</p>
+          )}
+          {reconciliation.data && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">مُرحّل من الدفتر القديم إلى GL</div><b className="mt-1 block" dir="ltr">{reconciliation.data.migrated.journalEntries} entries · {reconciliation.data.migrated.journalDebit}</b><span className="text-xs text-slate-500">ودفعات مُرحّلة: {reconciliation.data.migrated.payments}</span></div>
+              <div className="rounded-xl bg-slate-50 p-3"><div className="text-slate-500">رصيد تسوية المدفوعات 1990</div><b className="mt-1 block" dir="ltr">{reconciliation.data.clearing1990Balance}</b><span className="text-xs text-slate-500">يُوزَّع بقيد يدوي بعد تحديد مصدر الإيراد/المصروف</span></div>
+              <div className="rounded-xl border border-dashed border-slate-300 p-3">
+                <label className="text-xs font-semibold text-slate-600">ترحيل الدفتر القديم إلى GL (idempotent)
+                  <input type="date" value={paymentsBefore} onChange={(e) => setPaymentsBefore(e.target.value)} className={`${field} mt-1`} aria-label="ترحيل الدفعات قبل تاريخ" />
+                </label>
+                <p className="mt-1 text-[11px] leading-4 text-slate-500">اترك التاريخ فارغاً لترحيل القيود القديمة فقط. اختر تاريخاً قبل بدء ترحيل الدفعات إلى GL لترحيل دفعات دفتر النقدية الأقدم منه (نقدية 1010 مقابل تسوية 1990).</p>
+                <div className="mt-2 flex gap-2">
+                  <button disabled={migrate.isPending} onClick={() => migrate.mutate({ ...S, dryRun: true, paymentsBefore: paymentsBefore ? new Date(paymentsBefore) : undefined })} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">معاينة</button>
+                  <button disabled={migrate.isPending} data-testid="migrate-legacy-ledger" onClick={() => migrate.mutate({ ...S, dryRun: false, paymentsBefore: paymentsBefore ? new Date(paymentsBefore) : undefined })} className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">تنفيذ الترحيل</button>
+                </div>
+              </div>
+            </div>
           )}
           {!coa.data?.accounts?.length && !coa.isLoading && (
             <p className="mt-3 rounded-xl border border-dashed border-slate-300 p-3 text-sm text-slate-500">لا توجد حسابات GL بعد لهذا الفرع؛ تُنشأ حسابات البيع تلقائياً عند أول عملية بيع، أو أنشئ حساباً من وحدة المالية ← المحاسبة.</p>

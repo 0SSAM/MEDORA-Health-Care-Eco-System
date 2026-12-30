@@ -110,6 +110,53 @@ export const insuranceExecutionRouter = router({
     return { success: true as const, persisted: true as const };
   }),
 
+  /** Update an existing coverage rule in scope (internal rules only;
+   * no payer adjudication is performed). */
+  updateCoverageRule: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(),
+    ruleId: z.number().int().positive(),
+    benefitType: z.enum(["covered", "excluded", "conditional"]).optional(),
+    coveragePercent: z.number().min(0).max(100).nullable().optional(),
+    copayAmount: z.number().min(0).nullable().optional(),
+    deductibleAmount: z.number().min(0).nullable().optional(),
+    annualLimitAmount: z.number().min(0).nullable().optional(),
+    visitLimit: z.number().int().min(0).nullable().optional(),
+    requiresPreauthorization: z.boolean().optional(),
+    requiresReferral: z.boolean().optional(),
+    effectiveTo: z.date().nullable().optional(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
+    await assertScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId);
+    const sets = [
+      input.benefitType !== undefined ? sql`benefitType=${input.benefitType}` : null,
+      input.coveragePercent !== undefined ? sql`coveragePercent=${input.coveragePercent}` : null,
+      input.copayAmount !== undefined ? sql`copayAmount=${input.copayAmount}` : null,
+      input.deductibleAmount !== undefined ? sql`deductibleAmount=${input.deductibleAmount}` : null,
+      input.annualLimitAmount !== undefined ? sql`annualLimitAmount=${input.annualLimitAmount}` : null,
+      input.visitLimit !== undefined ? sql`visitLimit=${input.visitLimit}` : null,
+      input.requiresPreauthorization !== undefined ? sql`requiresPreauthorization=${input.requiresPreauthorization ? 1 : 0}` : null,
+      input.requiresReferral !== undefined ? sql`requiresReferral=${input.requiresReferral ? 1 : 0}` : null,
+      input.effectiveTo !== undefined ? sql`effectiveTo=${input.effectiveTo}` : null,
+    ].filter(Boolean);
+    if (!sets.length) throw new TRPCError({ code: "BAD_REQUEST", message: "No coverage rule changes supplied" });
+    const result = (await db.execute(sql`UPDATE insurance_coverage_rules SET ${sql.join(sets as any, sql`, `)}, updatedAt=CURRENT_TIMESTAMP WHERE id=${input.ruleId} AND organizationId=${input.organizationId} AND jurisdictionId=${input.jurisdictionId} AND active=1`)) as any;
+    if (!result?.[0]?.affectedRows) throw new TRPCError({ code: "NOT_FOUND", message: "Coverage rule not found in scope" });
+    return { success: true as const, ruleId: input.ruleId };
+  }),
+
+  deactivateCoverageRule: protectedProcedure.input(z.object({
+    organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(),
+    ruleId: z.number().int().positive(),
+  })).mutation(async ({ ctx, input }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });
+    await assertScope(db, ctx.user.id, ctx.user.role, input.organizationId, input.jurisdictionId);
+    const result = (await db.execute(sql`UPDATE insurance_coverage_rules SET active=0, updatedAt=CURRENT_TIMESTAMP WHERE id=${input.ruleId} AND organizationId=${input.organizationId} AND jurisdictionId=${input.jurisdictionId} AND active=1`)) as any;
+    if (!result?.[0]?.affectedRows) throw new TRPCError({ code: "NOT_FOUND", message: "Coverage rule not found in scope" });
+    return { success: true as const, ruleId: input.ruleId, active: false as const };
+  }),
+
   claimEvents: protectedProcedure.input(z.object({ organizationId: z.number().int().positive(), jurisdictionId: z.number().int().positive(), branchId: z.number().int().positive(), claimId: z.number().int().positive() })).query(async ({ ctx, input }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Database unavailable" });

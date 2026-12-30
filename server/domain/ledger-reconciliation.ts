@@ -38,14 +38,30 @@ export function ledgerDiscrepancies(input: {
   legacyJournal: (LedgerTotals & { balanced: boolean; difference: number }) | null;
   paymentsNet: number;
   glCashBalance: number;
+  /** Debit total of legacy journal already migrated into the GL. */
+  migratedLegacyJournalDebit?: number;
+  /** Unallocated payments-clearing (1990) balance awaiting allocation. */
+  clearing1990Balance?: number;
 }): string[] {
   const notes: string[] = [];
   if (!input.gl.balanced) {
     notes.push(`general_ledger_unbalanced:${input.gl.difference}`);
   }
   if (input.legacyJournal && (input.legacyJournal.debit > 0 || input.legacyJournal.credit > 0)) {
+    const migrated = input.migratedLegacyJournalDebit ?? 0;
+    if (Math.abs(migrated - input.legacyJournal.debit) <= 0.005 && migrated > 0) {
+      notes.push(
+        `legacy_journal_migrated:debit=${input.legacyJournal.debit} fully migrated into GL (legacy tables read-only history)`,
+      );
+    } else {
+      notes.push(
+        `legacy_journal_present:debit=${input.legacyJournal.debit},credit=${input.legacyJournal.credit},migratedDebit=${migrated} (run finance.migrateLegacyLedger; GL is system of record)`,
+      );
+    }
+  }
+  if (input.clearing1990Balance !== undefined && Math.abs(input.clearing1990Balance) > 0.005) {
     notes.push(
-      `legacy_journal_present:debit=${input.legacyJournal.debit},credit=${input.legacyJournal.credit} (read-only; GL is system of record)`,
+      `payments_clearing_1990_unallocated:${input.clearing1990Balance} (allocate via manual journal once the source revenue/expense is identified)`,
     );
   }
   const cashDifference = Math.round((input.glCashBalance - input.paymentsNet) * 100) / 100;

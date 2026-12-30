@@ -3,6 +3,39 @@
 All notable changes to MEDORA. Format based on [Keep a Changelog](https://keepachangelog.com/).
 Single-branch workflow: all work lands on `main` (no side branches).
 
+## 2026-12-30 — Compounding full, insurance CRUD/appeals/coverage, legacy ledger migration
+- Compounding: BOM creation from the UI into `erp_boms`/`erp_bom_lines`
+  (draft → approved → obsolete), preparation batches (migration `0067`)
+  with FEFO stock deduction of every component on start (conditional
+  decrement, whole deduction rolls back on shortage), sterile tracking
+  (batch/lot unique per branch, preparer/checker four-eyes release,
+  beyond-use date enforced, planned → in_preparation → pending_check →
+  released → dispensed/expired workflow), admin/manager/pharmacist gate,
+  branch scope and hash-chained audit. Rejected batches do not silently
+  restock; allocation rows are the audit trail.
+- Insurance: members CRUD UI + backend (member reference stored only as
+  a keyed HMAC hash; deactivate keeps the row for claims), appeals UI +
+  backend (only rejected/partially_approved/approved claims; creating an
+  appeal moves the claim to `appealed`, accepting returns it to
+  `under_review`), coverage rules UI + update/deactivate backend — all
+  wired to `insurance_claims` as system of record. External submission
+  and eligibility remain NOT_CONFIGURED; nothing is sent to payers.
+- Legacy ledger → GL migration: admin/manager-triggered
+  `finance.migrateLegacyLedger` (dry-run preview in Finance Hub),
+  idempotent via `legacy_ledger_migrations` markers written in the same
+  transaction as the GL rows (re-run posts nothing twice). Posted legacy
+  journal entries keep their account codes; unbalanced entries are
+  skipped and reported. Historical payments migrate only before an
+  admin-confirmed cutoff (payments recorded through the finance router
+  already post GL + marker and are always excluded), posting cash 1010
+  vs clearing 1990; the 1990 balance stays unallocated until finance
+  allocates it with a manual journal. Reconciliation now shows migrated
+  totals and the 1990 clearing balance.
+- Patient name blind-index backfill can now be triggered explicitly
+  (`egyptHealthcare.backfillPatientNameIndex`, registrar-gated).
+- Encrypted backup: 124→127 tables (compounding preparations/components
+  + legacy ledger migration markers).
+
 ## 2026-12-30 — P1: navigation, patient search, insurance & ledger consolidation
 - Routing/URL sync: `/pos`, `/operations`, `/finance`, `/sales` and
   `/workspace/<module>` deep-link to their module (not Overview); in-app

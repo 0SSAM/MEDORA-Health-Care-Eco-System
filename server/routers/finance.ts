@@ -8,11 +8,18 @@ import {
   balanceLedgerEntries,
   generalLedgerAccounts,
   generalLedgerEntries,
+  legacyLedgerMigrations,
 } from "../../drizzle/schema";
 import {
   ledgerDiscrepancies,
   summarizeLedgerTotals,
 } from "../domain/ledger-reconciliation";
+import {
+  planLegacyJournalMigration,
+  planLegacyPaymentMigration,
+  plannedMigrationBalanced,
+  type PlannedMigration,
+} from "../domain/legacy-ledger-migration";
 
 /**
  * Finance hub API (P1 ledger consolidation).
@@ -291,7 +298,15 @@ export const financeRouter = router({
           sourceType: "finance_payment", sourceId: entryGroupId.slice(0, 80), createdByUserId: ctx.user.id,
         },
       ]);
-      return { paymentId: Number((ins as { insertId: number }).insertId), recorded: true, entryGroupId, systemOfRecord: "general_ledger" as const };
+      const paymentId = Number((ins as { insertId: number }).insertId);
+      // Marker: this payment already posted to the GL, so the legacy
+      // migration must never post it again.
+      await db.insert(legacyLedgerMigrations).values({
+        organizationId: input.organizationId, branchId: input.branchId,
+        sourceType: "legacy_payment", sourceId: String(paymentId), entryGroupId,
+        debitTotal: amount, creditTotal: amount, migratedByUserId: ctx.user.id,
+      }).onDuplicateKeyUpdate({ set: { sourceId: sql`sourceId` } });
+      return { paymentId, recorded: true, entryGroupId, systemOfRecord: "general_ledger" as const };
     }),
 
   cashPosition: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
@@ -300,6 +315,155 @@ export const financeRouter = router({
     const totals = await cashTotals(db, input);
     return { ...totals, systemOfRecord: "general_ledger" as const, accountCode: "1010" };
   }),
+
+
+  /**
+   * Migrate legacy ledger rows into the GL (admin/manager, session scope).
+   * Idempotent: legacy_ledger_migrations unique (org, sourceType,
+   * sourceId) + marker and GL rows written in one transaction per source
+   * record, so re-running posts nothing twice. Legacy journal entries
+   * (posted only) keep their account codes; unbalanced legacy entries
+   * are skipped and reported, never force-balanced.
+   *
+   * Payments: only migrated when `paymentsBefore` is supplied. Payments
+   * recorded through recordPayment already post GL + a marker and are
+   * always excluded; historical cash-book rows from before GL posting
+   * have no marker, so the admin confirms the cutoff date (before GL
+   * payment posting began) to avoid double-posting. Migrated payments
+   * post cash 1010 vs clearing 1990; the 1990 leg stays unallocated
+   * until finance allocates it with a manual journal (see HANDOVER).
+   */
+  migrateLegacyLedger: protectedProcedure
+    .input(scope.extend({
+      paymentsBefore: z.date().optional(),
+      dryRun: z.boolean().default(false),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      assertScope(ctx, input);
+      const db = await dbOrThrow();
+      const pool = getRawPool();
+
+      const markers = await db.select({
+        sourceType: legacyLedgerMigrations.sourceType,
+        sourceId: legacyLedgerMigrations.sourceId,
+      }).from(legacyLedgerMigrations)
+        .where(eq(legacyLedgerMigrations.organizationId, input.organizationId));
+      const alreadyMigrated = new Set(markers.map(m => `${m.sourceType}:${m.sourceId}`));
+      // Extra guard: GL rows already carrying a legacy source id.
+      const glLegacy = await db.select({ sourceType: generalLedgerEntries.sourceType, sourceId: generalLedgerEntries.sourceId })
+        .from(generalLedgerEntries)
+        .where(and(
+          eq(generalLedgerEntries.organizationId, input.organizationId),
+          inArray(generalLedgerEntries.sourceType, ["legacy_journal_migration", "legacy_payment_migration"]),
+        ));
+      for (const row of glLegacy) {
+        alreadyMigrated.add(`${row.sourceType === "legacy_journal_migration" ? "legacy_journal" : "legacy_payment"}:${row.sourceId}`);
+      }
+
+      let journalPlan = { planned: [] as PlannedMigration[], skippedUnbalanced: [] as number[], skippedAlreadyMigrated: 0 };
+      let legacyTablesAvailable = true;
+      try {
+        const [entryRows] = await pool.query(
+          `SELECT e.id, e.branchId FROM journal_entries e
+            WHERE e.organizationId = ? AND e.branchId = ? AND e.status = 'posted' ORDER BY e.id`,
+          [input.organizationId, input.branchId],
+        );
+        const entries = entryRows as Array<{ id: number; branchId: number }>;
+        if (entries.length) {
+          const [lineRows] = await pool.query(
+            `SELECT l.journalEntryId, l.debit, l.credit, a.code, a.nameAr, a.type
+               FROM journal_lines l
+               JOIN journal_entries e ON e.id = l.journalEntryId
+               JOIN chart_of_accounts a ON a.id = l.accountId
+              WHERE e.organizationId = ? AND e.branchId = ? AND e.status = 'posted'`,
+            [input.organizationId, input.branchId],
+          );
+          const byEntry = new Map<number, Array<{ accountCode: string; accountNameAr: string; accountType: PlannedMigration["lines"][number]["accountType"]; debit: number; credit: number }>>();
+          for (const line of lineRows as Array<{ journalEntryId: number; debit: string; credit: string; code: string; nameAr: string; type: PlannedMigration["lines"][number]["accountType"] }>) {
+            const list = byEntry.get(Number(line.journalEntryId)) ?? [];
+            list.push({ accountCode: line.code, accountNameAr: line.nameAr, accountType: line.type, debit: Number(line.debit), credit: Number(line.credit) });
+            byEntry.set(Number(line.journalEntryId), list);
+          }
+          journalPlan = planLegacyJournalMigration(
+            entries.map(e => ({ id: Number(e.id), branchId: Number(e.branchId), lines: byEntry.get(Number(e.id)) ?? [] })),
+            alreadyMigrated,
+          );
+        }
+      } catch {
+        legacyTablesAvailable = false;
+      }
+
+      let paymentPlan = { planned: [] as PlannedMigration[], skippedAlreadyMigrated: 0 };
+      if (input.paymentsBefore && legacyTablesAvailable) {
+        const [paymentRows] = await pool.query(
+          `SELECT id, branchId, direction, amount FROM payments
+            WHERE organizationId = ? AND branchId = ? AND paidAt < ? ORDER BY id`,
+          [input.organizationId, input.branchId, input.paymentsBefore],
+        );
+        paymentPlan = planLegacyPaymentMigration(
+          (paymentRows as Array<{ id: number; branchId: number; direction: "in" | "out"; amount: string }>)
+            .map(row => ({ id: Number(row.id), branchId: Number(row.branchId), direction: row.direction, amount: Number(row.amount) })),
+          alreadyMigrated,
+        );
+      }
+
+      const planned = [...journalPlan.planned, ...paymentPlan.planned];
+      if (!plannedMigrationBalanced(planned)) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Migration plan is unbalanced; nothing was posted" });
+      }
+      if (input.dryRun) {
+        return {
+          dryRun: true, legacyTablesAvailable,
+          journalToMigrate: journalPlan.planned.length,
+          paymentsToMigrate: paymentPlan.planned.length,
+          skippedUnbalancedJournalIds: journalPlan.skippedUnbalanced,
+          skippedAlreadyMigrated: journalPlan.skippedAlreadyMigrated + paymentPlan.skippedAlreadyMigrated,
+          debitTotal: Math.round(planned.reduce((sum, p) => sum + p.debitTotal, 0) * 100) / 100,
+        };
+      }
+
+      let migratedJournal = 0;
+      let migratedPayments = 0;
+      for (const item of planned) {
+        await db.transaction(async tx => {
+          const accountIds = new Map<string, number>();
+          for (const line of item.lines) {
+            if (!accountIds.has(line.accountCode)) {
+              const account = await findOrCreateAccount(tx as unknown as Db, input, {
+                code: line.accountCode, nameAr: line.accountNameAr, nameEn: line.accountCode,
+                accountType: line.accountType,
+                normalBalance: ["asset", "expense"].includes(line.accountType) ? "debit" : "credit",
+              });
+              accountIds.set(line.accountCode, account.id);
+            }
+          }
+          // Marker first: unique key arbitrates concurrent migration runs.
+          await tx.insert(legacyLedgerMigrations).values({
+            organizationId: input.organizationId, branchId: item.branchId,
+            sourceType: item.sourceType, sourceId: item.sourceId,
+            entryGroupId: item.entryGroupId,
+            debitTotal: item.debitTotal.toFixed(2), creditTotal: item.creditTotal.toFixed(2),
+            migratedByUserId: ctx.user.id,
+          });
+          await tx.insert(generalLedgerEntries).values(item.lines.map(line => ({
+            organizationId: input.organizationId, branchId: item.branchId,
+            accountId: accountIds.get(line.accountCode)!,
+            entryGroupId: item.entryGroupId,
+            debitAmount: line.debit.toFixed(2), creditAmount: line.credit.toFixed(2),
+            sourceType: item.sourceType === "legacy_journal" ? "legacy_journal_migration" : "legacy_payment_migration",
+            sourceId: item.sourceId, createdByUserId: ctx.user.id,
+          })));
+        });
+        if (item.sourceType === "legacy_journal") migratedJournal++; else migratedPayments++;
+      }
+      return {
+        dryRun: false, legacyTablesAvailable, migratedJournal, migratedPayments,
+        skippedUnbalancedJournalIds: journalPlan.skippedUnbalanced,
+        skippedAlreadyMigrated: journalPlan.skippedAlreadyMigrated + paymentPlan.skippedAlreadyMigrated,
+        debitTotal: Math.round(planned.reduce((sum, p) => sum + p.debitTotal, 0) * 100) / 100,
+        systemOfRecord: "general_ledger" as const,
+      };
+    }),
 
   reconciliation: protectedProcedure.input(scope).query(async ({ ctx, input }) => {
     assertScope(ctx, input);
@@ -360,6 +524,33 @@ export const financeRouter = router({
       entries: subledgerRows.length,
     };
 
+    const migrationRows = await db.select({
+      sourceType: legacyLedgerMigrations.sourceType,
+      debitTotal: legacyLedgerMigrations.debitTotal,
+    }).from(legacyLedgerMigrations).where(and(
+      eq(legacyLedgerMigrations.organizationId, input.organizationId),
+      eq(legacyLedgerMigrations.branchId, input.branchId),
+    ));
+    const migrated = {
+      journalEntries: migrationRows.filter(r => r.sourceType === "legacy_journal").length,
+      journalDebit: Math.round(migrationRows.filter(r => r.sourceType === "legacy_journal").reduce((sum, r) => sum + Number(r.debitTotal), 0) * 100) / 100,
+      payments: migrationRows.filter(r => r.sourceType === "legacy_payment").length,
+      paymentsDebit: Math.round(migrationRows.filter(r => r.sourceType === "legacy_payment").reduce((sum, r) => sum + Number(r.debitTotal), 0) * 100) / 100,
+    };
+    const clearingAccounts = await db.select({ id: generalLedgerAccounts.id }).from(generalLedgerAccounts)
+      .where(and(accountScope(input), eq(generalLedgerAccounts.code, "1990")));
+    let clearing1990Balance = 0;
+    if (clearingAccounts.length) {
+      const [totals] = await db.select({
+        debit: sql<string>`COALESCE(SUM(${generalLedgerEntries.debitAmount}), 0)`,
+        credit: sql<string>`COALESCE(SUM(${generalLedgerEntries.creditAmount}), 0)`,
+      }).from(generalLedgerEntries).where(and(
+        entryScope(input),
+        inArray(generalLedgerEntries.accountId, clearingAccounts.map(a => a.id)),
+      ));
+      clearing1990Balance = Math.round((Number(totals?.debit ?? 0) - Number(totals?.credit ?? 0)) * 100) / 100;
+    }
+
     return {
       systemOfRecord: "general_ledger" as const,
       gl,
@@ -367,11 +558,15 @@ export const financeRouter = router({
       payments,
       glCashBalance: cash.net,
       balanceSubledger,
+      migrated,
+      clearing1990Balance,
       discrepancies: ledgerDiscrepancies({
         gl,
         legacyJournal,
         paymentsNet: payments.net,
         glCashBalance: cash.net,
+        migratedLegacyJournalDebit: migrated.journalDebit,
+        clearing1990Balance,
       }),
     };
   }),

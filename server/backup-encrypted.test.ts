@@ -427,10 +427,10 @@ describe("backupRunErrorCode", () => {
 });
 
 describe("expanded backup coverage (P0a)", () => {
-  it("covers 124 tables incl. users/RBAC/lines/clinical/tax/insurance/HR/WhatsApp, never credentials/sessions", () => {
+  it("covers 127 tables incl. users/RBAC/lines/clinical/tax/insurance/HR/WhatsApp, never credentials/sessions", () => {
     const names = BACKUP_CORE_TABLES.map(spec => spec.name);
-    expect(names).toHaveLength(124);
-    expect(new Set(names).size).toBe(124);
+    expect(names).toHaveLength(127);
+    expect(new Set(names).size).toBe(127);
     for (const required of [
       "users", "organizationMemberships", "branchUsers", "ndaAcceptances",
       "rbacPermissions", "rbacRoles", "rbacRolePermissions", "rbacUserRoles",
@@ -446,6 +446,7 @@ describe("expanded backup coverage (P0a)", () => {
       "whatsappOptIns", "whatsappMessages",
       "deliveryZones", "deliveryDrivers", "deliveryOrders", "deliveryTrackingEvents",
       "generalLedgerAccounts", "accountingFiscalPeriods", "backupPolicies",
+      "compoundingPreparations", "compoundingPreparationComponents", "legacyLedgerMigrations",
     ]) {
       expect(names, required).toContain(required);
     }
@@ -494,7 +495,7 @@ describe("expanded backup coverage (P0a)", () => {
     const envelope = await readFile(join(dir, result.manifestKey));
     expect(envelope.toString("utf8")).not.toContain("must-not-export");
     const sidecar = JSON.parse(await readFile(join(dir, sidecarKey(result.manifestKey)), "utf8"));
-    expect(sidecar.tables).toHaveLength(124);
+    expect(sidecar.tables).toHaveLength(127);
     expect(sidecar.tables.find((t: any) => t.name === "saleItems")).toMatchObject({ count: 1 });
     expect(sidecar.tables.find((t: any) => t.name === "whatsappOptIns")).toMatchObject({ count: 1 });
 
@@ -507,7 +508,7 @@ describe("expanded backup coverage (P0a)", () => {
     expect(drill.mode).toBe("dry-run");
     expect(drill.liveDatabaseTouched).toBe(false);
     expect(drill.totalRecords).toBe(4);
-    expect(drill.tables).toHaveLength(124);
+    expect(drill.tables).toHaveLength(127);
     expect(drill.scratch.perTable).toMatchObject({
       organization: 1,
       users: 1,

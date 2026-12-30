@@ -470,6 +470,13 @@
       "when": 1798405843595,
       "tag": "0066_patient_name_blind_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "5",
+      "when": 1798405844595,
+      "tag": "0067_compounding_and_ledger_migration",
+      "breakpoints": true
     }
   ]
 }

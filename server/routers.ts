@@ -29,6 +29,7 @@ import { kpiRouter } from "./routers/kpi";
 import { attendanceMobileRouter } from "./routers/attendanceMobile";
 import { pharmacyProfileRouter } from "./routers/pharmacyProfile";
 import { financeRouter } from "./routers/finance";
+import { compoundingRouter } from "./routers/compounding";
 import { supplyChainRouter } from "./routers/supplyChain";
 import { purchasingRouter } from "./routers/purchasing";
 import { deliveryRouter } from "./routers/delivery";
@@ -368,6 +369,7 @@ export const appRouter = router({
   attendanceMobile: attendanceMobileRouter,
   pharmacyProfile: pharmacyProfileRouter,
   finance: financeRouter,
+  compounding: compoundingRouter,
   supplyChain: supplyChainRouter,
   purchasing: purchasingRouter,
   reference: router({
